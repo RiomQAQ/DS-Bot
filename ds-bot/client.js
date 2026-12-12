@@ -49829,6 +49829,7 @@ function installDshAdapter(doc = document, subscribeCovered) {
 // src/client/dsh-primitives.js
 var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
 var DSH_PRIMITIVES_MARKER = 1;
+if (typeof globalThis !== "undefined") globalThis.__dshLabE2eMarker = 1;
 
 // src/client/sidebar-order.js
 init_text();
