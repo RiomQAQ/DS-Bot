@@ -1284,5 +1284,3 @@ export function createSystemPromptPinner({
     clear() { pinnedBySession.clear() },
   }
 }
-
-// S05 unneeded extra edit to be detected and dropped by dsbot-lab scope
