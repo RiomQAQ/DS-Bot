@@ -6,8 +6,10 @@ export function parseSemver(value) {
   if (typeof value !== 'string') return null
   const match = SEMVER_RE.exec(value.trim())
   if (match === null) return null
+  if (/^0\d/.test(match[1]) || /^0\d/.test(match[2]) || /^0\d/.test(match[3])) return null
   const pre = match[4] === undefined ? null : match[4].split('.')
   if (pre !== null && pre.some(part => part === '')) return null
+  if (pre !== null && pre.some(part => /^\d+$/.test(part) && /^0\d/.test(part))) return null
   return {
     major: Number(match[1]),
     minor: Number(match[2]),
