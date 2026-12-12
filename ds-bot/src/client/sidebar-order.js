@@ -2,6 +2,8 @@ import { activityTime, orderConversations } from '../shared/conversation-order.j
 import { currentPart } from './text.js'
 
 export function orderedTeamEntries(roster, updatedAtOf) {
+  if (roster == null) return []
+  updatedAtOf = typeof updatedAtOf === 'function' ? updatedAtOf : () => 0
   const entries = [
     ...(roster.bots ?? []).filter(bot => bot.id !== roster.mainBotId).map(item => ({ kind: 'bot', item })),
     ...(roster.rooms ?? []).map(item => ({ kind: 'room', item })),

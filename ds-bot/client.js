@@ -49832,6 +49832,8 @@ var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primit
 // src/client/sidebar-order.js
 init_text();
 function orderedTeamEntries(roster, updatedAtOf) {
+  if (roster == null) return [];
+  updatedAtOf = typeof updatedAtOf === "function" ? updatedAtOf : () => 0;
   const entries3 = [
     ...(roster.bots ?? []).filter((bot) => bot.id !== roster.mainBotId).map((item) => ({ kind: "bot", item })),
     ...(roster.rooms ?? []).map((item) => ({ kind: "room", item })),
