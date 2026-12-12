@@ -46,6 +46,7 @@ export function inlineUntrusted(raw, maxLen = 200) {
     .replace(/[\p{Cc}\p{Cf}]/gu, ch => (ch === '\u200c' || ch === '\u200d' ? ch : ''))
     .replace(/\s+/g, ' ')
     .trim()
+  if (maxLen <= 0) return ''
   if (clean.length <= maxLen) return clean
   let out = ''
   let used = 0
