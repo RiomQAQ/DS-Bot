@@ -49836,6 +49836,8 @@ if (typeof globalThis !== "undefined") globalThis.__dshEntries = entries2;
 // src/client/sidebar-order.js
 init_text();
 function orderedTeamEntries(roster, updatedAtOf) {
+  if (roster == null) return [];
+  updatedAtOf = typeof updatedAtOf === "function" ? updatedAtOf : () => 0;
   const entries4 = [
     ...(roster.bots ?? []).filter((bot) => bot.id !== roster.mainBotId).map((item) => ({ kind: "bot", item })),
     ...(roster.rooms ?? []).map((item) => ({ kind: "room", item })),
