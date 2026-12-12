@@ -12,7 +12,7 @@ const issuedCacheKeys = new Set()
 // operators can still tell one key family from another without reversing it.
 export function stableCacheKey(namespace, ...parts) {
   // Validate namespace and every tuple part before hashing (S04 base change)
-  if (typeof namespace !== 'string' || namespace === '' || parts.some(part => typeof part !== 'string')) return undefined
+  if (typeof namespace !== 'string' || namespace.trim() === '' || parts.some(part => typeof part !== 'string')) return undefined
   const encoded = JSON.stringify([namespace, ...parts])
   const label = namespace.replace(/[^\x21-\x7E]/g, '').replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || 'cache'
   const prefix = `h:${label}`
