@@ -10,3 +10,7 @@ test('inlineUntrusted returns an empty string for a non-positive maxLen', () => 
 test('inlineUntrusted keeps the full text under a positive maxLen', () => {
   assert.equal(inlineUntrusted('hello', 200), 'hello')
 })
+
+test("inlineUntrusted preserves normal positive maxLen behavior", () => {
+  assert.equal(inlineUntrusted("hello world", 5), "hell…")
+})
