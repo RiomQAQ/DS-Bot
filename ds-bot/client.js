@@ -93919,10 +93919,11 @@ function isBlockedEngineBundle(name, { desktop = false, enabled = false } = {}) 
 
 // src/client/delayed-loading.js
 var import_react90 = require("react");
+var DELAY_MS = 150;
 function DelayedLoading({ children }) {
   const [ready, setReady] = (0, import_react90.useState)(false);
   (0, import_react90.useEffect)(() => {
-    const timer3 = setTimeout(() => setReady(true), 150);
+    const timer3 = setTimeout(() => setReady(true), DELAY_MS);
     return () => clearTimeout(timer3);
   }, []);
   return ready ? children : null;
