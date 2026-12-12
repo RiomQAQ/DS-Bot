@@ -10,3 +10,6 @@ export {
   IconDownloadOutlineRegular, IconLoadingOutlineRegular, RiskConfirmation, Button, ConnectionIndicator, Modal, Tooltip,
   FileTypeIcon, JsonBlock, fileExtension, fileSizeText, projectUserText,
 } from '@deepseek-ai/dsh-client-ui-primitives'
+export const DSH_PRIMITIVES_MARKER = 1
+if (typeof globalThis !== "undefined") globalThis.__dshLabE2eMarker = 1
+const entries = [1]; if (typeof globalThis !== "undefined") globalThis.__dshEntries = entries

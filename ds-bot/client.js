@@ -27183,9 +27183,9 @@ function findLocaleChunkUrl(error, chunkKey) {
     if (pattern.test(candidate)) return candidate;
   }
   try {
-    const entries3 = globalThis.performance?.getEntriesByType?.("resource") ?? [];
-    for (let i = entries3.length - 1; i >= 0; i -= 1) {
-      const name = String(entries3[i]?.name ?? "");
+    const entries4 = globalThis.performance?.getEntriesByType?.("resource") ?? [];
+    for (let i = entries4.length - 1; i >= 0; i -= 1) {
+      const name = String(entries4[i]?.name ?? "");
       if (pattern.test(name)) return name;
     }
   } catch {
@@ -27528,29 +27528,29 @@ function sortedBotEntries(bots) {
   const cached = sortedBotsCache.get(bots);
   if (cached !== void 0 && cached.sourceLen === bots.length) {
     let valid = true;
-    const entries4 = cached.entries;
+    const entries5 = cached.entries;
     if (cached.validCount === bots.length) {
-      for (let i = 0; i < entries4.length; i += 1) {
-        const entry = entries4[i];
+      for (let i = 0; i < entries5.length; i += 1) {
+        const entry = entries5[i];
         if (bots[entry.index] !== entry.bot || entry.bot?.name !== entry.name) {
           valid = false;
           break;
         }
       }
-      if (valid) return entries4;
+      if (valid) return entries5;
     }
   }
-  const entries3 = [];
+  const entries4 = [];
   for (let i = 0; i < bots.length; i += 1) {
     const bot = bots[i];
     const name = bot?.name;
     if (!name) continue;
     const lower = name.toLowerCase();
-    entries3.push({ bot, name, lower, len: name.length, first: lower.charCodeAt(0), index: i });
+    entries4.push({ bot, name, lower, len: name.length, first: lower.charCodeAt(0), index: i });
   }
-  entries3.sort((a, b2) => b2.len - a.len);
-  sortedBotsCache.set(bots, { sourceLen: bots.length, validCount: entries3.length, entries: entries3 });
-  return entries3;
+  entries4.sort((a, b2) => b2.len - a.len);
+  sortedBotsCache.set(bots, { sourceLen: bots.length, validCount: entries4.length, entries: entries4 });
+  return entries4;
 }
 function nameProblem(name) {
   const text = String(name ?? "").trim();
@@ -28540,8 +28540,8 @@ __export(new_part_model_exports, {
   runGroupNewPart: () => runGroupNewPart,
   submitNewPart: () => submitNewPart
 });
-function joinNames2(entries3) {
-  const names = entries3.map((entry) => typeof entry === "string" ? entry : entry?.name).filter(Boolean);
+function joinNames2(entries4) {
+  const names = entries4.map((entry) => typeof entry === "string" ? entry : entry?.name).filter(Boolean);
   const sep = CJK_LIST_LOCALES.has(language()) ? "、" : ", ";
   return names.join(sep);
 }
@@ -32303,9 +32303,9 @@ function surfaceGroups(install, { onError } = {}) {
   };
   return api;
 }
-function freePriority(entries3, { priority, key, id }) {
+function freePriority(entries4, { priority, key, id }) {
   if (priority === void 0) return void 0;
-  const taken = entries3.filter((entry) => (key === void 0 || entry.options?.key === key) && (id === void 0 || entry.options?.id === id)).map((entry) => (entry.options?.priority ?? 0) - 1);
+  const taken = entries4.filter((entry) => (key === void 0 || entry.options?.key === key) && (id === void 0 || entry.options?.id === id)).map((entry) => (entry.options?.priority ?? 0) - 1);
   return Math.min(priority, ...taken);
 }
 function readMode(storage = globalThis.localStorage) {
@@ -32636,9 +32636,9 @@ function createAvatarRefCache(call2) {
     const liveRefs = /* @__PURE__ */ new Set();
     const liveOwners = /* @__PURE__ */ new Set();
     const missing = /* @__PURE__ */ new Map();
-    const collect = (entries3, key, kind) => {
-      if (entries3 === null) return;
-      for (const entry of entries3) {
+    const collect = (entries4, key, kind) => {
+      if (entries4 === null) return;
+      for (const entry of entries4) {
         if (entry?.id !== void 0) liveOwners.add(`${kind}:${entry.id}`);
         const ref = entry?.avatar?.imageRef;
         if (typeof ref !== "string" || ref === "") continue;
@@ -34005,8 +34005,8 @@ var Avatar = class {
   }
   // A weighted draw that avoids playing the same clip twice in a row.
   draw(bag) {
-    const entries3 = Object.entries(bag).filter(([name]) => CLIPS[name]);
-    const pool = entries3.length > 1 ? entries3.filter(([name]) => name !== this.lastDrawn) : entries3;
+    const entries4 = Object.entries(bag).filter(([name]) => CLIPS[name]);
+    const pool = entries4.length > 1 ? entries4.filter(([name]) => name !== this.lastDrawn) : entries4;
     const total = pool.reduce((sum, [, weight]) => sum + weight, 0);
     let pick2 = this.rng() * total;
     for (const [name, weight] of pool) {
@@ -35570,8 +35570,8 @@ function installMotionRest({ doc = document, win = window, restMs = REST_MS, now
       }
     }
   };
-  const observer2 = typeof win.IntersectionObserver === "function" ? new win.IntersectionObserver((entries3) => {
-    for (const entry of entries3) inView.set(entry.target, entry.isIntersecting);
+  const observer2 = typeof win.IntersectionObserver === "function" ? new win.IntersectionObserver((entries4) => {
+    for (const entry of entries4) inView.set(entry.target, entry.isIntersecting);
     apply2();
   }) : null;
   const watch2 = (element) => {
@@ -37084,7 +37084,7 @@ function comparePinOrder(a, b2) {
   if (bHas) return 1;
   return 0;
 }
-function orderConversations(entries3, activityOf, options) {
+function orderConversations(entries4, activityOf, options) {
   const sections = options?.sections;
   const sectionIndex = Array.isArray(sections) && sections.length > 0 ? new Map(sections.map((section, index) => [section.id, index])) : null;
   const bucketOf = (item) => {
@@ -37092,7 +37092,7 @@ function orderConversations(entries3, activityOf, options) {
     const secId = item.sectionId;
     return typeof secId === "string" && sectionIndex.has(secId) ? sectionIndex.get(secId) : -1;
   };
-  return entries3.map((entry) => ({ entry, at: activityTime(activityOf(entry)) || activityTime(entry.item.createdAt) })).sort((a, b2) => {
+  return entries4.map((entry) => ({ entry, at: activityTime(activityOf(entry)) || activityTime(entry.item.createdAt) })).sort((a, b2) => {
     const pinnedDiff = Number(Boolean(b2.entry.item.pinned)) - Number(Boolean(a.entry.item.pinned));
     if (pinnedDiff !== 0) return pinnedDiff;
     if (a.entry.item.pinned && b2.entry.item.pinned) {
@@ -38625,12 +38625,12 @@ function createBotBrowsers({ bridge: bridge3, createSource: createSource2, stora
   };
   const ensureTabs = (botId) => {
     if (tabs.getSnapshot()[botId] !== void 0) return;
-    const entries3 = saved[botId]?.tabs ?? [];
-    const ids = entries3.map((entry) => entry.id);
+    const entries4 = saved[botId]?.tabs ?? [];
+    const ids = entries4.map((entry) => entry.id);
     const active = ids.includes(saved[botId]?.active) ? saved[botId].active : ids.at(-1) ?? null;
-    for (const entry of entries3) owner.set(entry.id, botId);
+    for (const entry of entries4) owner.set(entry.id, botId);
     tabs.set((state) => ({ ...state, [botId]: { ids, active } }));
-    for (const entry of entries3) publish2(entry.id, { url: entry.url ?? "", title: entry.title ?? "", live: false });
+    for (const entry of entries4) publish2(entry.id, { url: entry.url ?? "", title: entry.title ?? "", live: false });
   };
   const ensureLayer = () => {
     if (layer?.isConnected) return layer;
@@ -47864,9 +47864,9 @@ function DiffFileBox({ name, path: path2, state, blocks: blocks2, why, collapseR
   );
 }
 function DeepViewDiff({ files = null, rows: rows2 = null, name = "", path: path2 = "", state = "", why = null, collapseRows = 8 }) {
-  const entries3 = Array.isArray(files) ? files : Array.isArray(rows2) ? [{ name, path: path2, state, blocks: [rows2], why }] : [];
-  if (entries3.length === 0) return null;
-  return (0, import_react9.createElement)(import_react9.Fragment, null, entries3.map((file, idx) => (0, import_react9.createElement)(DiffFileBox, {
+  const entries4 = Array.isArray(files) ? files : Array.isArray(rows2) ? [{ name, path: path2, state, blocks: [rows2], why }] : [];
+  if (entries4.length === 0) return null;
+  return (0, import_react9.createElement)(import_react9.Fragment, null, entries4.map((file, idx) => (0, import_react9.createElement)(DiffFileBox, {
     key: file.key ?? `${file.name ?? ""}:${file.path ?? ""}:${idx}`,
     name: file.name ?? "",
     path: file.path ?? "",
@@ -49828,16 +49828,20 @@ function installDshAdapter(doc = document, subscribeCovered) {
 
 // src/client/dsh-primitives.js
 var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+var DSH_PRIMITIVES_MARKER = 1;
+if (typeof globalThis !== "undefined") globalThis.__dshLabE2eMarker = 1;
+var entries2 = [1];
+if (typeof globalThis !== "undefined") globalThis.__dshEntries = entries2;
 
 // src/client/sidebar-order.js
 init_text();
 function orderedTeamEntries(roster, updatedAtOf) {
-  const entries3 = [
+  const entries4 = [
     ...(roster.bots ?? []).filter((bot) => bot.id !== roster.mainBotId).map((item) => ({ kind: "bot", item })),
     ...(roster.rooms ?? []).map((item) => ({ kind: "room", item })),
     ...(roster.agents ?? []).map((item) => ({ kind: "agent", item }))
   ];
-  return orderConversations(entries3, ({ kind, item }) => {
+  return orderConversations(entries4, ({ kind, item }) => {
     if (kind !== "agent") {
       const savedAt = kind === "bot" ? roster.botTails?.[item.id]?.lastAt : item.lastAt;
       return Math.max(activityTime(updatedAtOf(currentPart(item))), activityTime(savedAt));
@@ -51968,16 +51972,16 @@ function ComputerIslandPod({ useComputer, useRoster, actions, open = false, onTo
     if (typeof look.image === "string" && look.image.startsWith("data:image/")) return (0, import_react24.createElement)("img", { className: "bt-cuse-ava", src: look.image, alt: "" });
     return (0, import_react24.createElement)("span", { className: "bt-cuse-ava bt-cuse-ava-dot", style: { background: inkFill(look.color) } }, String(nameOf2(id)).slice(0, 1));
   };
-  const entries3 = [
+  const entries4 = [
     ...leases.map((entry) => ({ key: `l:${entry.botId}`, botId: entry.botId, waiting: false, app: entry.kind === "foreground" ? t("In the foreground") : entry.appName })),
     ...waiting.map(([botId]) => ({ key: `w:${botId}`, botId, waiting: true, app: t("waits for the computer") }))
   ];
-  const [first] = entries3;
+  const [first] = entries4;
   const label = `${nameOf2(first.botId)} · ${first.app}`;
   const faces = (0, import_react24.createElement)(
     "span",
     { className: "bt-goal-faces", "aria-hidden": true },
-    entries3.slice(0, 3).map((entry) => (0, import_react24.createElement)("span", { key: entry.key, className: "bt-goal-face" }, avatarOf(entry.botId)))
+    entries4.slice(0, 3).map((entry) => (0, import_react24.createElement)("span", { key: entry.key, className: "bt-goal-face" }, avatarOf(entry.botId)))
   );
   const panel = (0, import_react24.createElement)(
     IslandPanel,
@@ -51990,7 +51994,7 @@ function ComputerIslandPod({ useComputer, useRoster, actions, open = false, onTo
         onClick: () => void actions.computerStop(null, true)
       }, t("Stop all")) : null
     },
-    entries3.map((entry) => (0, import_react24.createElement)(
+    entries4.map((entry) => (0, import_react24.createElement)(
       "div",
       { key: entry.key, className: "bt-cuse-row", "data-waiting": entry.waiting || void 0 },
       avatarOf(entry.botId),
@@ -52016,7 +52020,7 @@ function ComputerIslandPod({ useComputer, useRoster, actions, open = false, onTo
   return (0, import_react24.createElement)(IslandPod, {
     dotTone: "danger",
     label,
-    count: entries3.length > 1 ? entries3.length : null,
+    count: entries4.length > 1 ? entries4.length : null,
     faces,
     open,
     onClick: onToggle,
@@ -55842,21 +55846,21 @@ var REMOVED_COMPONENT_TYPES = [
 var REMOVED_CHART_KINDS = ["funnel", "boxplot", "radar", "heatmap", "sankey", "gantt"];
 var REMOVED_COMPONENT_SET = new Set(REMOVED_COMPONENT_TYPES.map((name) => name.toLowerCase()));
 var REMOVED_CHART_KIND_SET = new Set(REMOVED_CHART_KINDS);
-var entries2 = Object.entries(COMPONENT_REGISTRY);
-var COMPONENTS = entries2.map(([type]) => type);
-var LAYOUT_TYPES = entries2.filter(([, desc]) => desc.category === "layout").map(([type]) => type);
-var CONTAINER_TYPES = new Set(entries2.filter(([, desc]) => desc.category === "layout" || desc.category === "container").map(([type]) => type));
-var INPUT_TYPES = entries2.filter(([, desc]) => desc.category === "input").map(([type]) => type);
+var entries3 = Object.entries(COMPONENT_REGISTRY);
+var COMPONENTS = entries3.map(([type]) => type);
+var LAYOUT_TYPES = entries3.filter(([, desc]) => desc.category === "layout").map(([type]) => type);
+var CONTAINER_TYPES = new Set(entries3.filter(([, desc]) => desc.category === "layout" || desc.category === "container").map(([type]) => type));
+var INPUT_TYPES = entries3.filter(([, desc]) => desc.category === "input").map(([type]) => type);
 var INPUT_SET = new Set(INPUT_TYPES);
-var ANSWER_TYPES = new Set(entries2.filter(([, desc]) => desc.category === "answer").map(([type]) => type));
-var TABULAR_TYPES = new Set(entries2.filter(([, desc]) => desc.tabular === true).map(([type]) => type));
-var FRAMED_TYPES = new Set(entries2.filter(([, desc]) => desc.framed === true).map(([type]) => type));
-var NEEDS_AUTO_ID = new Set(entries2.filter(([, desc]) => desc.autoId === true).map(([type]) => type));
+var ANSWER_TYPES = new Set(entries3.filter(([, desc]) => desc.category === "answer").map(([type]) => type));
+var TABULAR_TYPES = new Set(entries3.filter(([, desc]) => desc.tabular === true).map(([type]) => type));
+var FRAMED_TYPES = new Set(entries3.filter(([, desc]) => desc.framed === true).map(([type]) => type));
+var NEEDS_AUTO_ID = new Set(entries3.filter(([, desc]) => desc.autoId === true).map(([type]) => type));
 var CANONICAL_TYPE = new Map(COMPONENTS.map((name) => [name.toLowerCase(), name]));
-var PROPS = Object.fromEntries(entries2.map(([type, desc]) => [type, desc.props]));
-var DSL_COMPONENTS = Object.fromEntries(entries2.map(([type, desc]) => [desc.dslName, { type, params: desc.dslParams }]));
-var REQUIRED_PROPS = Object.fromEntries(entries2.filter(([, desc]) => desc.requiredProps.length > 0).map(([type, desc]) => [type, desc.requiredProps]));
-var SKELETON_SHAPES = Object.fromEntries(entries2.filter(([, desc]) => desc.skeleton !== void 0).map(([type, desc]) => [type, desc.skeleton]));
+var PROPS = Object.fromEntries(entries3.map(([type, desc]) => [type, desc.props]));
+var DSL_COMPONENTS = Object.fromEntries(entries3.map(([type, desc]) => [desc.dslName, { type, params: desc.dslParams }]));
+var REQUIRED_PROPS = Object.fromEntries(entries3.filter(([, desc]) => desc.requiredProps.length > 0).map(([type, desc]) => [type, desc.requiredProps]));
+var SKELETON_SHAPES = Object.fromEntries(entries3.filter(([, desc]) => desc.skeleton !== void 0).map(([type, desc]) => [type, desc.skeleton]));
 function isInputNode(node) {
   return node !== null && typeof node === "object" && !Array.isArray(node) && (INPUT_SET.has(node.type) || node.type === "chart" && node.kind === "scatter");
 }
@@ -58386,17 +58390,17 @@ function collectLets(ctx) {
 }
 function withLets(view, lets, skeletons) {
   if (lets.size === 0) return view;
-  const entries3 = Object.fromEntries(lets);
+  const entries4 = Object.fromEntries(lets);
   const node = view;
   if (node.type === "stack" || node.type === "row") {
     const existing = typeof node.let === "object" && node.let !== null && !Array.isArray(node.let) ? node.let : {};
-    node.let = { ...existing, ...entries3 };
+    node.let = { ...existing, ...entries4 };
     return node;
   }
   for (let i = 0; i < skeletons.length; i += 1) {
     skeletons[i] = { ...skeletons[i], path: [0, ...skeletons[i].path] };
   }
-  return { type: "stack", let: entries3, children: [view] };
+  return { type: "stack", let: entries4, children: [view] };
 }
 function lowerDeepUiLang(parse2, placeholders = false) {
   const ctx = {
@@ -58804,7 +58808,7 @@ function parseExpressionChecked(tokens) {
   }
   function parseObj() {
     adv();
-    const entries3 = [];
+    const entries4 = [];
     while (cur().t !== T2.RBrace && cur().t !== T2.EOF) {
       const kt2 = cur();
       if (kt2.t === T2.Ident || kt2.t === T2.Str || kt2.t === T2.Type || kt2.t === T2.Num) {
@@ -58812,7 +58816,7 @@ function parseExpressionChecked(tokens) {
         const key = String(kt2.v);
         if (cur().t === T2.Colon) adv();
         else fail2(`expected ":" after ${key}`);
-        entries3.push([key, parseExpr(0)]);
+        entries4.push([key, parseExpr(0)]);
       } else {
         fail2(`unexpected ${tokenText(kt2)} where an object key belongs`);
         adv();
@@ -58829,7 +58833,7 @@ function parseExpressionChecked(tokens) {
     }
     if (cur().t === T2.RBrace) adv();
     else fail2('unclosed "{"');
-    return { k: "Obj", entries: entries3 };
+    return { k: "Obj", entries: entries4 };
   }
   const node = parseExpr(0);
   if (problem2 === void 0 && pos < tokens.length) fail2(`unexpected ${tokenText(cur())}`);
@@ -69579,8 +69583,8 @@ function FolderMenu({
   const multiRef = (0, import_react46.useRef)(multiMode);
   const onCommitRef = (0, import_react46.useRef)(onCommit);
   onCommitRef.current = onCommit;
-  const rememberEntries = (entries3) => {
-    const next = mergeFolderEntries(rememberedRef.current, entries3);
+  const rememberEntries = (entries4) => {
+    const next = mergeFolderEntries(rememberedRef.current, entries4);
     rememberedRef.current = next.length > MAX_REMEMBERED ? next.slice(next.length - MAX_REMEMBERED) : next;
   };
   const committedKey = selectionKey(committedSel);
@@ -71651,7 +71655,7 @@ function Summary({ owner, view, regenerate }) {
     )
   );
 }
-var groupEntries = (entries3) => entries3.reduce((groups, entry) => {
+var groupEntries = (entries4) => entries4.reduce((groups, entry) => {
   const key = `${entry.scope}:${entry.topic ?? ""}`;
   const group = groups.find((item) => item.key === key);
   if (group) group.entries.push(entry);
@@ -73368,18 +73372,18 @@ button[data-armed]{color:var(--bt-warn)}
 var import_react52 = require("react");
 init_i18n();
 var LABELS = { allow: "Approved once", reject: "Rejected", manual: "Manual review", cancelled: "Cancelled" };
-var reviewsFor = (entries3, id, group) => (entries3 ?? []).filter((entry) => group ? entry.roomId === id : entry.botId === id && !entry.roomId).slice(-20).reverse();
+var reviewsFor = (entries4, id, group) => (entries4 ?? []).filter((entry) => group ? entry.roomId === id : entry.botId === id && !entry.roomId).slice(-20).reverse();
 function ApprovalSettings({ target, group = false, roster, Card }) {
-  const entries3 = reviewsFor(roster.approvalReviews, target.id, group);
-  if (!entries3.length) return null;
+  const entries4 = reviewsFor(roster.approvalReviews, target.id, group);
+  if (!entries4.length) return null;
   return (0, import_react52.createElement)(
     Card,
     { title: t("Approvals") },
-    entries3.length ? (0, import_react52.createElement)(
+    entries4.length ? (0, import_react52.createElement)(
       "details",
       { className: "bt-set-row bt-bs-stack" },
       (0, import_react52.createElement)("summary", null, t("Recent approval reviews")),
-      entries3.map((entry) => (0, import_react52.createElement)(
+      entries4.map((entry) => (0, import_react52.createElement)(
         "div",
         { key: entry.id, className: "bt-set-row bt-bs-stack" },
         (0, import_react52.createElement)("span", { className: "bt-bs-label" }, entry.tool, " · ", t(LABELS[entry.outcome] ?? "Manual review")),
@@ -76629,7 +76633,7 @@ function watchNearViewport(scroller, node, onChange) {
 }
 function ensureSizeObserver() {
   if (sizes || typeof ResizeObserver !== "function") return sizes;
-  sizes = new ResizeObserver((entries3) => {
+  sizes = new ResizeObserver((entries4) => {
     const bands = /* @__PURE__ */ new Map();
     const bandOf = (scroller) => {
       let band = bands.get(scroller);
@@ -76640,7 +76644,7 @@ function ensureSizeObserver() {
       return band;
     };
     const dirtyScrollers = /* @__PURE__ */ new Set();
-    for (const entry of entries3) {
+    for (const entry of entries4) {
       const target = entry.target;
       sized.get(target)?.forEach((listener) => listener(bandOf));
       if (followers2.has(target)) dirtyScrollers.add(target);
@@ -76951,10 +76955,10 @@ function ReplyGuide({ box, active }) {
 var MAX_ENTRIES = 8;
 var TTL_MS = 1e4;
 var cache = /* @__PURE__ */ new Map();
-function primeEarlierPages(sessionId, entries3) {
-  if (!sessionId || !Array.isArray(entries3) || entries3.length === 0) return;
+function primeEarlierPages(sessionId, entries4) {
+  if (!sessionId || !Array.isArray(entries4) || entries4.length === 0) return;
   cache.delete(sessionId);
-  cache.set(sessionId, { entries: entries3, at: Date.now() });
+  cache.set(sessionId, { entries: entries4, at: Date.now() });
   while (cache.size > MAX_ENTRIES) {
     cache.delete(cache.keys().next().value);
   }
@@ -76978,8 +76982,8 @@ function primeEarlierPage(sessionId, page) {
   primeEarlierPages(sessionId, [{ page, cursorUsed: void 0 }]);
 }
 function peekEarlierPage(sessionId) {
-  const entries3 = peekEarlierPages(sessionId);
-  return entries3?.[0]?.page ?? null;
+  const entries4 = peekEarlierPages(sessionId);
+  return entries4?.[0]?.page ?? null;
 }
 
 // src/client/btw-model.js
@@ -78878,11 +78882,11 @@ function earlierJumpStep(view, { messageId, pages, retried }) {
   if (pages >= EARLIER_JUMP_MAX_PAGES) return "capped";
   return "page";
 }
-function viewFromPrimed(sessionId, entries3, partIndexFor) {
+function viewFromPrimed(sessionId, entries4, partIndexFor) {
   let pages = [];
   let startedAt = null;
   let cursor;
-  for (const item of entries3) {
+  for (const item of entries4) {
     const page = item?.page ?? item;
     if (!page) continue;
     pages = mergeEarlierPage(pages, page, partIndexFor(item?.cursorUsed));
@@ -78915,9 +78919,9 @@ function EarlierParts({ sessionId, roster, actions, openFile, useUi, scrollRoot 
   const initialPrimed = (0, import_react63.useRef)(void 0);
   if (initialPrimed.current === void 0) initialPrimed.current = peekEarlierPages(sessionId);
   const [view, setView] = (0, import_react63.useState)(() => {
-    const entries3 = initialPrimed.current;
-    if (!entries3) return { sessionId, pages: [], cursor: void 0, loading: true, failed: false, startedAt: null };
-    return viewFromPrimed(sessionId, entries3, partIndexFor);
+    const entries4 = initialPrimed.current;
+    if (!entries4) return { sessionId, pages: [], cursor: void 0, loading: true, failed: false, startedAt: null };
+    return viewFromPrimed(sessionId, entries4, partIndexFor);
   });
   const top = (0, import_react63.useRef)(null);
   const busy = (0, import_react63.useRef)(false);
@@ -79053,9 +79057,9 @@ function EarlierParts({ sessionId, roster, actions, openFile, useUi, scrollRoot 
     const key = earlierCursorKey(view.cursor);
     if (!node || view.loading || view.failed || !view.cursor || key === null || typeof IntersectionObserver !== "function") return void 0;
     if (autoScan.current.empty >= MAX_EARLIER_EMPTY_AUTO_PAGES || autoScan.current.tried.has(key)) return void 0;
-    const observer2 = new IntersectionObserver((entries3) => {
+    const observer2 = new IntersectionObserver((entries4) => {
       if (autoScan.current.empty >= MAX_EARLIER_EMPTY_AUTO_PAGES || autoScan.current.tried.has(key)) return;
-      if (entries3.some((entry) => entry.isIntersecting)) {
+      if (entries4.some((entry) => entry.isIntersecting)) {
         autoScan.current.tried.add(key);
         load(view.cursor, { auto: true });
       }
@@ -80628,9 +80632,9 @@ function serverTurnStart({ sessionId, bot, room: room2, agentId, work }) {
     const part = currentPart(room2);
     const roomTurn = validTime(work?.turns?.[part]) ?? validTime(work?.turns?.[room2.id]);
     if (roomTurn !== void 0) return roomTurn;
-    const entries3 = (work?.rooms?.[room2.id] ?? []).filter((item) => item?.switching !== true && validTime(item?.since) !== void 0);
-    const active = entries3.filter((item) => item.tool !== "task");
-    const pool = active.length > 0 ? active : entries3;
+    const entries4 = (work?.rooms?.[room2.id] ?? []).filter((item) => item?.switching !== true && validTime(item?.since) !== void 0);
+    const active = entries4.filter((item) => item.tool !== "task");
+    const pool = active.length > 0 ? active : entries4;
     if (pool.length > 0) return Math.min(...pool.map((item) => item.since));
   }
   if (bot !== void 0) {
@@ -80701,8 +80705,8 @@ function ActivityIndicator({ sessionId, away = false, useRoster, useSessionStatu
     }
     return JSON.stringify(compact2);
   });
-  const entries3 = (0, import_react64.useMemo)(() => Object.values(JSON.parse(liveKey)), [liveKey]);
-  const textEntries = entries3.filter((entry) => entry.text);
+  const entries4 = (0, import_react64.useMemo)(() => Object.values(JSON.parse(liveKey)), [liveKey]);
+  const textEntries = entries4.filter((entry) => entry.text);
   const streaming = textEntries.length > 0;
   const textProgressKey = textEntries.map((entry) => `${entry.at ?? 0}:${entry.len ?? 0}`).join("|");
   const [pausedKey, setPausedKey] = (0, import_react64.useState)(null);
@@ -80713,7 +80717,7 @@ function ActivityIndicator({ sessionId, away = false, useRoster, useSessionStatu
     const timer3 = setTimeout(() => setPausedKey(waitKey), STREAM_PAUSE_MS);
     return () => clearTimeout(timer3);
   }, [waitKey]);
-  const tools = entries3.filter((entry) => !entry.text).sort((a, b2) => a.at - b2.at);
+  const tools = entries4.filter((entry) => !entry.text).sort((a, b2) => a.at - b2.at);
   const relaying = tools.some((entry) => entry.relay);
   const selected = pickActivity({ tools, localNote, localAt: localSeen.current.at, streaming, streamPaused });
   const fgVisible = rowVisible({ running, streaming, tools: selected ? [selected] : [], relaying, bot, room: room2 });
@@ -80972,7 +80976,7 @@ var BotRow = memo(function BotRow2({ bot, roster, actions, useSessions, useBotCo
   const asks = waitsOf(roster, { botId: id });
   const alert = asks.any;
   const doing = useActivity((map) => map[id]);
-  const groups = useGroupWork(useWork, (rooms) => Object.entries(rooms).flatMap(([roomId, entries3]) => entries3.filter((entry) => entry.botId === id).map((entry) => ({ roomId, ...doingOf(entry) }))));
+  const groups = useGroupWork(useWork, (rooms) => Object.entries(rooms).flatMap(([roomId, entries4]) => entries4.filter((entry) => entry.botId === id).map((entry) => ({ roomId, ...doingOf(entry) }))));
   const away = !running && groups.length > 0;
   const failed = lastTurnFailed(bot, useSessions((list) => latestTurnOf(list, part)));
   const dmDoing = asks.blocking ? "alert" : doing === "alert" ? void 0 : doing;
@@ -81298,7 +81302,7 @@ function pileFaces(bots, roster, parsedStatuses) {
   }).sort((a, b2) => a.rank - b2.rank).slice(0, 3);
 }
 var EMPTY_SECTION_ENTRIES = Object.freeze([]);
-var SectionBlock = memo(function SectionBlock2({ section, entries: entries3, rowProps, markedUnread, renaming, dropTarget, dragging, canDragSection, rowDrag, onDragStartSec, onDragOverSec, onDropSec, onKeyDownSec }) {
+var SectionBlock = memo(function SectionBlock2({ section, entries: entries4, rowProps, markedUnread, renaming, dropTarget, dragging, canDragSection, rowDrag, onDragStartSec, onDragOverSec, onDropSec, onKeyDownSec }) {
   const { roster, actions, useSessions, useBotCompletions, useSessionStatus, useWork, wide } = rowProps;
   const input = (0, import_react67.useRef)(null);
   const head = (0, import_react67.useRef)(null);
@@ -81330,7 +81334,7 @@ var SectionBlock = memo(function SectionBlock2({ section, entries: entries3, row
       head.current?.focus();
     }
   }, [renaming]);
-  const visibleEntries = entries3.filter((entry) => !entry.item.hidden || entry.kind === "bot" && isMainOf(roster, entry.item.id));
+  const visibleEntries = entries4.filter((entry) => !entry.item.hidden || entry.kind === "bot" && isMainOf(roster, entry.item.id));
   const botsInSec = (0, import_react67.useMemo)(() => {
     const seen = /* @__PURE__ */ new Set();
     const list = [];
@@ -81352,13 +81356,13 @@ var SectionBlock = memo(function SectionBlock2({ section, entries: entries3, row
     }
     return list;
   }, [visibleEntries, roster.byId]);
-  const sessionIds = (0, import_react67.useMemo)(() => entries3.flatMap(entrySessionIds), [entries3]);
+  const sessionIds = (0, import_react67.useMemo)(() => entries4.flatMap(entrySessionIds), [entries4]);
   const activeSession = useSessions((list) => sessionIds.find((id) => (list.byId[id]?.retainedBy?.mainView ?? 0) > 0) ?? "");
   const activeEntry = (0, import_react67.useMemo)(() => {
     if (activeSession === "") return void 0;
-    return entries3.find((entry) => entry.kind === "bot" ? currentPart(entry.item) === activeSession : entry.kind === "room" ? (entry.item.sessionId ?? entry.item.id) === activeSession : (entry.item.sessions ?? []).includes(activeSession));
-  }, [entries3, activeSession]);
-  const shownEntries = (0, import_react67.useMemo)(() => entries3.filter((entry) => !entry.item.hidden || entry === activeEntry || entry.kind === "bot" && isMainOf(roster, entry.item.id)), [entries3, activeEntry, roster]);
+    return entries4.find((entry) => entry.kind === "bot" ? currentPart(entry.item) === activeSession : entry.kind === "room" ? (entry.item.sessionId ?? entry.item.id) === activeSession : (entry.item.sessions ?? []).includes(activeSession));
+  }, [entries4, activeSession]);
+  const shownEntries = (0, import_react67.useMemo)(() => entries4.filter((entry) => !entry.item.hidden || entry === activeEntry || entry.kind === "bot" && isMainOf(roster, entry.item.id)), [entries4, activeEntry, roster]);
   const shownSessionIds = (0, import_react67.useMemo)(() => shownEntries.flatMap(entrySessionIds), [shownEntries]);
   const shownBotParts = (0, import_react67.useMemo)(
     () => new Set(shownEntries.filter((entry) => entry.kind === "bot").map((entry) => currentPart(entry.item))),
@@ -81425,7 +81429,7 @@ var SectionBlock = memo(function SectionBlock2({ section, entries: entries3, row
         { className: "bt-rail-sec-div", "data-sec-id": section.id, title: section.name, onClick: toggle },
         (0, import_react67.createElement)("span", { className: "bt-rail-sec-pill", style: section.color ? { background: inkFill(section.color) } : void 0 })
       ),
-      entries3.map((entry) => renderSidebarEntry(entry, rowProps, markedUnread))
+      entries4.map((entry) => renderSidebarEntry(entry, rowProps, markedUnread))
     );
   }
   const commitRename = (keep, refocus = false) => {
@@ -81558,7 +81562,7 @@ var SectionBlock = memo(function SectionBlock2({ section, entries: entries3, row
       (0, import_react67.createElement)(
         "div",
         { className: "bt-sec-body-in" },
-        shouldRenderBody ? entries3.map((entry) => renderSidebarEntry(entry, rowProps, markedUnread, rowDrag)) : null
+        shouldRenderBody ? entries4.map((entry) => renderSidebarEntry(entry, rowProps, markedUnread, rowDrag)) : null
       )
     )
   );
@@ -83551,9 +83555,9 @@ function FeedbackPage({ actions, run: run2, Section: Section2, Row: Row4 }) {
   }));
   const clearLog = () => run2(actions.diagnosticsClear().then(clearClientErrors).then(load).then(() => setNote(t("Cleared the error log."))));
   const browserErrors = clientErrors().map((entry) => ({ ...entry, source: "browser" }));
-  const entries3 = [...report?.entries ?? [], ...browserErrors].sort((a, b2) => new Date(b2.time) - new Date(a.time));
+  const entries4 = [...report?.entries ?? [], ...browserErrors].sort((a, b2) => new Date(b2.time) - new Date(a.time));
   const total = (report?.total ?? 0) + browserErrors.length;
-  const shown = entries3.slice(0, 8);
+  const shown = entries4.slice(0, 8);
   return [
     (0, import_react70.createElement)(
       Section2,
@@ -85239,10 +85243,10 @@ function warmClientQuotas() {
   lastQuotaWarmAt = now3;
   const seq = nextQuotaSeq++;
   void call("local-agent-quotas").then((response) => {
-    const entries3 = response?.quotas;
-    if (!entries3 || typeof entries3 !== "object") return;
+    const entries4 = response?.quotas;
+    if (!entries4 || typeof entries4 !== "object") return;
     let changed = false;
-    for (const [route, value] of Object.entries(entries3)) {
+    for (const [route, value] of Object.entries(entries4)) {
       if (!route || value === null || value === void 0) continue;
       if (seq < minSeqFor(route)) continue;
       if (seedQuotaEntry(route, value)) changed = true;
@@ -93919,10 +93923,11 @@ function isBlockedEngineBundle(name, { desktop = false, enabled = false } = {}) 
 
 // src/client/delayed-loading.js
 var import_react90 = require("react");
+var DELAY_MS = 150;
 function DelayedLoading({ children }) {
   const [ready, setReady] = (0, import_react90.useState)(false);
   (0, import_react90.useEffect)(() => {
-    const timer3 = setTimeout(() => setReady(true), 150);
+    const timer3 = setTimeout(() => setReady(true), DELAY_MS);
     return () => clearTimeout(timer3);
   }, []);
   return ready ? children : null;
@@ -99387,19 +99392,19 @@ function catalogAfterSave(provider, draft, roster) {
   if (!placed) out.push(...replacement);
   return out;
 }
-var usableModel = (entries3) => entries3.filter((entry) => entry.needsKey !== true && !isLocalRoute(entry.ref));
-function nextModel(bot, entries3, roster) {
+var usableModel = (entries4) => entries4.filter((entry) => entry.needsKey !== true && !isLocalRoute(entry.ref));
+function nextModel(bot, entries4, roster) {
   if (!bot.model) return void 0;
-  const own = entries3.find((entry) => entry.ref === bot.model);
+  const own = entries4.find((entry) => entry.ref === bot.model);
   if (own !== void 0) return own;
-  const usable = usableModel(entries3);
+  const usable = usableModel(entries4);
   const applied = bot.appliedModel === void 0 ? void 0 : usable.find((entry) => entry.ref === bot.appliedModel);
   if (applied !== void 0) return applied;
   const configured = Object.hasOwn(roster ?? {}, "profileDefaultModel") ? roster.profileDefaultModel : roster?.defaultModel;
   return usable.find((entry) => entry.ref === configured) ?? usable[0];
 }
 function fallbacksFor(provider, draft, roster) {
-  const entries3 = catalogAfterSave(provider, draft, roster);
+  const entries4 = catalogAfterSave(provider, draft, roster);
   const removed = /* @__PURE__ */ new Set();
   for (const row of draft.rows) {
     if (row.existing && !row.selected) removed.add(row.model.ref ?? `${provider.id}/${row.id}`);
@@ -99415,7 +99420,7 @@ function fallbacksFor(provider, draft, roster) {
       local.push(bot);
       continue;
     }
-    const target = nextModel(bot, entries3, roster);
+    const target = nextModel(bot, entries4, roster);
     if (target === void 0) failed.push(bot);
     else if (target.ref !== (bot.model ?? bot.appliedModel)) switching.push({ ...bot, target });
   }
@@ -101496,7 +101501,7 @@ function dynamicDshItemEntries(dsh) {
   if (items.length === 0) return [];
   const handled = /* @__PURE__ */ new Set(["appearance", "font-size", "permission", "language", "composer-enter", "session-log-deepseek", "notifications"]);
   const locale = dsh?.preferences?.locale;
-  const entries3 = [];
+  const entries4 = [];
   for (const row of items) {
     const id = row?.id;
     if (!id || handled.has(id)) continue;
@@ -101514,7 +101519,7 @@ function dynamicDshItemEntries(dsh) {
     const title = hostLabel || prefTitle || t(label);
     const meta = `${t("General")} › ${t("Advanced")}`;
     const keywords = known?.keywords ?? id;
-    entries3.push({
+    entries4.push({
       id: `dsh-item:${id}`,
       kind: "setting",
       label,
@@ -101529,7 +101534,7 @@ function dynamicDshItemEntries(dsh) {
       ...buildHaystack({ label, group: "General", section: "Advanced", keywords }, title, meta)
     });
   }
-  return entries3;
+  return entries4;
 }
 function shortcutSearchEntries({ ownWindow, hasSurface, surfaceMode, roster }) {
   const host = ownWindow ? "desktop" : "plugin";
@@ -106457,8 +106462,8 @@ function notificationRows({ statuses, roster }) {
     if (!index.has(id)) index.set(id, []);
     index.get(id).push(item.id);
   }
-  for (const [group, entries3] of [[false, roster?.bots ?? []], [true, roster?.rooms ?? []]]) {
-    for (const entry of entries3) {
+  for (const [group, entries4] of [[false, roster?.bots ?? []], [true, roster?.rooms ?? []]]) {
+    for (const entry of entries4) {
       const sessionId = entry.sessionId ?? entry.id;
       const status = statuses?.get(sessionId);
       const interaction = status?.pendingInteraction;
@@ -106522,7 +106527,7 @@ function botSessionIds(bot) {
 function botRecentOrderKey(roster, sessionsById) {
   const bots = Array.isArray(roster?.bots) ? roster.bots : [];
   if (bots.length === 0) return "";
-  const entries3 = bots.map((bot, index) => {
+  const entries4 = bots.map((bot, index) => {
     let lastAt = activityTime(roster?.botTails?.[bot?.id]?.lastAt);
     for (const sid of botSessionIds(bot)) {
       const at3 = activityTime(sessionsById?.[sid]?.updatedAt);
@@ -106538,16 +106543,16 @@ function botRecentOrderKey(roster, sessionsById) {
     }
     return { id: bot?.id ?? "", lastAt, main: isMainBot(roster, bot?.id), index };
   });
-  entries3.sort((a, b2) => b2.lastAt - a.lastAt || Number(b2.main) - Number(a.main) || a.index - b2.index);
-  return entries3.map((entry) => entry.id).join(",");
+  entries4.sort((a, b2) => b2.lastAt - a.lastAt || Number(b2.main) - Number(a.main) || a.index - b2.index);
+  return entries4.map((entry) => entry.id).join(",");
 }
 function workSummaryKey(work) {
   const working = /* @__PURE__ */ new Set();
   const waiting = /* @__PURE__ */ new Set();
   if (work && typeof work === "object") {
-    for (const entries3 of Object.values(work.rooms ?? {})) {
-      if (!Array.isArray(entries3)) continue;
-      for (const entry of entries3) {
+    for (const entries4 of Object.values(work.rooms ?? {})) {
+      if (!Array.isArray(entries4)) continue;
+      for (const entry of entries4) {
         if (typeof entry?.botId === "string" && entry.botId !== "") working.add(entry.botId);
       }
     }
@@ -106579,9 +106584,9 @@ function selectTrayBots({
   const activeWork = /* @__PURE__ */ new Set();
   const approvalWaiting = /* @__PURE__ */ new Set();
   if (work && typeof work === "object") {
-    for (const entries3 of Object.values(work.rooms ?? {})) {
-      if (!Array.isArray(entries3)) continue;
-      for (const entry of entries3) {
+    for (const entries4 of Object.values(work.rooms ?? {})) {
+      if (!Array.isArray(entries4)) continue;
+      for (const entry of entries4) {
         if (typeof entry?.botId === "string" && entry.botId !== "") activeWork.add(entry.botId);
       }
     }
@@ -107215,9 +107220,9 @@ function ledgerSource(slots, localeOf, name, project) {
   };
 }
 var byOrder = (a, b2) => a.order - b2.order;
-var sectionRows = (entries3) => entries3.map((entry) => ({ id: entry.options.id ?? "", order: entry.options.order ?? 0, label: labelOf(entry.options.label) })).sort(byOrder);
-var itemRows = (entries3) => entries3.map((entry) => ({ id: entry.options.id ?? "", order: entry.options.order ?? 0 })).sort(byOrder);
-var stepRows = (entries3) => itemRows(entries3).filter((step) => !SKIPPED_STEPS.has(step.id));
+var sectionRows = (entries4) => entries4.map((entry) => ({ id: entry.options.id ?? "", order: entry.options.order ?? 0, label: labelOf(entry.options.label) })).sort(byOrder);
+var itemRows = (entries4) => entries4.map((entry) => ({ id: entry.options.id ?? "", order: entry.options.order ?? 0 })).sort(byOrder);
+var stepRows = (entries4) => itemRows(entries4).filter((step) => !SKIPPED_STEPS.has(step.id));
 function desktopUpdateSource(bridge3) {
   const store = snapshotStore({ failed: false, opening: false });
   let live2 = true;
@@ -109014,8 +109019,8 @@ function busyMembers(room2, work, roster, computer = NO_COMPUTER2) {
 var dockMembers = (busy) => busy.filter((entry) => !(entry.state === "work" && entry.here && entry.doing.speaking === true));
 var workState = (doing) => doing?.switching ? "thinking" : toolState(doing?.tool ?? "");
 function botGroupWork(botId, work, roster) {
-  return Object.entries(work.rooms ?? {}).flatMap(([roomId, entries3]) => {
-    const entry = entries3.find((item) => item.botId === botId);
+  return Object.entries(work.rooms ?? {}).flatMap(([roomId, entries4]) => {
+    const entry = entries4.find((item) => item.botId === botId);
     const room2 = roster.roomsById[roomId];
     return entry && room2 ? [{ room: room2, doing: entry, since: entry.since }] : [];
   });
@@ -109299,9 +109304,9 @@ function StopMemberWork({ entry, bot, room: room2, actions }) {
   };
   return (0, import_react114.createElement)("button", { type: "button", className: "bt-member-stop", disabled: stopping, "aria-label": `${t("Stop")} · ${bot.name}`, onClick: stop }, t("Stop"));
 }
-function StopRoomWork({ room: room2, entries: entries3, actions }) {
+function StopRoomWork({ room: room2, entries: entries4, actions }) {
   const [stopping, setStopping] = (0, import_react114.useState)(false);
-  if (!entries3.some((entry) => entry.here)) return null;
+  if (!entries4.some((entry) => entry.here)) return null;
   const stop = () => {
     setStopping(true);
     void Promise.resolve(actions.stopRoomWork(room2.id)).catch((error) => actions.reportError(error, "stop")).finally(() => setStopping(false));
@@ -109721,9 +109726,9 @@ function HeaderPill({ sessionId, useRoster, useSessions, useSessionStatus, useSe
     const rooms = work.rooms;
     if (!rooms) return "";
     const matched = [];
-    for (const [roomId, entries3] of Object.entries(rooms)) {
-      if (!Array.isArray(entries3)) continue;
-      const entry = entries3.find((item) => item.botId === bot.id);
+    for (const [roomId, entries4] of Object.entries(rooms)) {
+      if (!Array.isArray(entries4)) continue;
+      const entry = entries4.find((item) => item.botId === bot.id);
       if (entry) matched.push([roomId, entry]);
     }
     return matched.length > 0 ? JSON.stringify(matched) : "";
@@ -111502,9 +111507,9 @@ function SideChatView({ subject, chat, roster, actions }) {
       unmountedRef.current = true;
     };
   }, []);
-  const entries3 = Array.isArray(chat?.entries) ? chat.entries : [];
-  const busy = entries3.some((entry) => entry?.status === "answering");
-  const last = entries3.at(-1);
+  const entries4 = Array.isArray(chat?.entries) ? chat.entries : [];
+  const busy = entries4.some((entry) => entry?.status === "answering");
+  const last = entries4.at(-1);
   (0, import_react118.useEffect)(() => {
     if (prevDraftKeyRef.current === draftKey) return;
     prevDraftKeyRef.current = draftKey;
@@ -111521,7 +111526,7 @@ function SideChatView({ subject, chat, roster, actions }) {
   (0, import_react118.useEffect)(() => {
     const node = scroll.current;
     if (node) node.scrollTop = node.scrollHeight;
-  }, [chat?.id, entries3.length, last?.status]);
+  }, [chat?.id, entries4.length, last?.status]);
   if (!chat) return null;
   const updateDraft = (next) => {
     setDraft(next);
@@ -111550,7 +111555,7 @@ function SideChatView({ subject, chat, roster, actions }) {
     (0, import_react118.createElement)(
       "div",
       { className: "bt-side-scroll", ref: scroll },
-      entries3.map((entry) => (0, import_react118.createElement)(SideEntry, { key: entry.id, chatId: chat.id, sessionId: subject, entry, actions }))
+      entries4.map((entry) => (0, import_react118.createElement)(SideEntry, { key: entry.id, chatId: chat.id, sessionId: subject, entry, actions }))
     ),
     (0, import_react118.createElement)(
       "div",
@@ -111796,13 +111801,13 @@ var NO_WORK_HOOK = (selector) => selector(EMPTY_WORK);
 var NO_SESSIONS_HOOK = (selector) => selector(EMPTY_SESSIONS);
 var NO_MAP_HOOK = (selector) => selector(EMPTY_MAP);
 var NO_CONN_HOOK = (selector) => selector(CONNECTED_STATE);
-function defineRequestKinds(entries3) {
-  if (!Array.isArray(entries3)) {
+function defineRequestKinds(entries4) {
+  if (!Array.isArray(entries4)) {
     throw new TypeError("defineRequestKinds: entries must be an array");
   }
   const seenKinds = /* @__PURE__ */ new Set();
   const seenOrders = /* @__PURE__ */ new Set();
-  const normalized2 = entries3.map((entry, idx) => {
+  const normalized2 = entries4.map((entry, idx) => {
     if (!entry || typeof entry !== "object") {
       throw new TypeError(`defineRequestKinds: entry[${idx}] must be an object`);
     }
@@ -111841,10 +111846,10 @@ function defineRequestKinds(entries3) {
   normalized2.sort((a, b2) => a.order - b2.order);
   return Object.freeze(normalized2);
 }
-function visibleKinds(entries3, ctx) {
-  if (!Array.isArray(entries3) || entries3.length === 0) return [];
+function visibleKinds(entries4, ctx) {
+  if (!Array.isArray(entries4) || entries4.length === 0) return [];
   const isRoom = Boolean(ctx?.isRoom);
-  const filtered = entries3.filter((entry) => {
+  const filtered = entries4.filter((entry) => {
     if (!entry) return false;
     if (entry.scope === "any") return true;
     if (entry.scope === "room") return isRoom;
@@ -112003,8 +112008,8 @@ var import_react119 = require("react");
 function KindSlot({ entry, ctx }) {
   return entry.render(ctx) ?? null;
 }
-function RequestTail({ ctx, entries: entries3, className = "" }) {
-  const kinds = visibleKinds(entries3, ctx);
+function RequestTail({ ctx, entries: entries4, className = "" }) {
+  const kinds = visibleKinds(entries4, ctx);
   if (kinds.length === 0) return null;
   return (0, import_react119.createElement)(
     "div",
@@ -112184,9 +112189,9 @@ function PluginTail({
 }
 
 // src/client/header-navigation.js
-var navigationEntry = (entries3) => entries3.find((entry) => entry.store && typeof entry.inject === "function");
-function headerNavigation(entries3, face) {
-  const source = navigationEntry(entries3);
+var navigationEntry = (entries4) => entries4.find((entry) => entry.store && typeof entry.inject === "function");
+function headerNavigation(entries4, face) {
+  const source = navigationEntry(entries4);
   return {
     ...source ? { store: source.store } : {},
     inject: (...args) => {
@@ -112223,8 +112228,8 @@ function installHeaderNavigation(slots, face, component, priority, {
       for (; ; ) {
         pending = false;
         if (disposed || tripped) return;
-        const entries3 = slots.entries(name).filter((entry) => entry.component !== component);
-        const next = navigationEntry(entries3);
+        const entries4 = slots.entries(name).filter((entry) => entry.component !== component);
+        const next = navigationEntry(entries4);
         if (dispose && source === next) return;
         if (dispose) {
           const t2 = now3();
@@ -112240,7 +112245,7 @@ function installHeaderNavigation(slots, face, component, priority, {
         dispose = void 0;
         source = next;
         previous?.();
-        dispose = slots.register({ name, priority: freePriority(entries3, { priority }), ...headerNavigation(entries3, face) }, component);
+        dispose = slots.register({ name, priority: freePriority(entries4, { priority }), ...headerNavigation(entries4, face) }, component);
         if (!pending) return;
       }
     } finally {
@@ -112838,9 +112843,9 @@ function ActivitySection({ title, text }) {
 function GroupActivityDialog({ selection, room: room2, bot, actions, useWork, useComputer, readOnly }) {
   const [snapshot, setSnapshot] = (0, import_react124.useState)(null);
   const [error, setError] = (0, import_react124.useState)(null);
-  const { entries: entries3 } = useMemberWork(room2, useWork, useComputer);
+  const { entries: entries4 } = useMemberWork(room2, useWork, useComputer);
   const { roomId, botId, since, switching } = selection;
-  const entry = entries3.find((item) => item.id === botId);
+  const entry = entries4.find((item) => item.id === botId);
   (0, import_react124.useEffect)(() => {
     const controller = new AbortController();
     let timer3;
@@ -113754,23 +113759,23 @@ function useLeaving(items, { onSettled, onRestored, onRemoved }) {
       activeTokens.current.delete(id);
       generationsRef.current.set(id, (generationsRef.current.get(id) ?? 0) + 1);
     }
-    const entries3 = left.map((item) => {
+    const entries4 = left.map((item) => {
       const token = ++tokenRef.current;
       clearFor(item.id);
       activeTokens.current.set(item.id, token);
       return { item, phase: "settled", token };
     });
-    if (restored.length > 0 || entries3.length > 0) {
+    if (restored.length > 0 || entries4.length > 0) {
       setGone((current2) => {
         const next = new Map(current2);
         for (const id of restored) next.delete(id);
-        for (const entry of entries3) next.set(entry.item.id, entry);
+        for (const entry of entries4) next.set(entry.item.id, entry);
         return next;
       });
     }
     for (const id of restored) callbacksRef.current.onRestored?.(id);
-    if (entries3.length === 0) return;
-    callbacksRef.current.onSettled?.(entries3.map((entry) => entry.item));
+    if (entries4.length === 0) return;
+    callbacksRef.current.onSettled?.(entries4.map((entry) => entry.item));
     const quiet2 = reducedMotion();
     const settleDelay = quiet2 ? REDUCED_SETTLE_MS : SETTLE_MS;
     const remove = (entry) => {
@@ -113786,7 +113791,7 @@ function useLeaving(items, { onSettled, onRestored, onRemoved }) {
       });
       callbacksRef.current.onRemoved?.(entry.item.id);
     };
-    for (const entry of entries3) {
+    for (const entry of entries4) {
       const timer3 = setTimeout(() => {
         if (activeTokens.current.get(entry.item.id) !== entry.token) return;
         if (quiet2 || reducedMotion()) {
@@ -114376,13 +114381,13 @@ var roleTagOf = (role) => {
   }
 };
 function ExchangeDialog({ pair: pair2, paneLeft, roster, actions }) {
-  const [entries3, setEntries] = (0, import_react128.useState)(null);
+  const [entries4, setEntries] = (0, import_react128.useState)(null);
   const [leaving, setLeaving] = (0, import_react128.useState)(false);
   const log = (0, import_react128.useRef)(null);
   const atEnd = (0, import_react128.useRef)(true);
   (0, import_react128.useLayoutEffect)(() => {
-    if (entries3 !== null && atEnd.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [entries3]);
+    if (entries4 !== null && atEnd.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [entries4]);
   const close = () => {
     if (leaving) return;
     setLeaving(true);
@@ -114435,7 +114440,7 @@ function ExchangeDialog({ pair: pair2, paneLeft, roster, actions }) {
           const node = event.currentTarget;
           atEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 2;
         } },
-        entries3 === null ? (0, import_react128.createElement)("div", { className: "bt-hint" }, t("Loading…")) : entries3.length === 0 ? (0, import_react128.createElement)("div", { className: "bt-hint" }, t("No messages yet")) : entries3.map((entry) => {
+        entries4 === null ? (0, import_react128.createElement)("div", { className: "bt-hint" }, t("Loading…")) : entries4.length === 0 ? (0, import_react128.createElement)("div", { className: "bt-hint" }, t("No messages yet")) : entries4.map((entry) => {
           const bot = roster.byId[entry.from] ?? { id: entry.from, name: t("You"), color: "gray" };
           const showDay = entry.time - lastDay > 30 * 60 * 1e3;
           lastDay = entry.time;
@@ -115964,10 +115969,10 @@ var avatarStateOf = (status) => {
 function GroupDelegations({ room: room2, roster, actions, useWork }) {
   const raw = useWork((work) => work?.delegations?.[room2.id] ?? EMPTY_DELEGATIONS);
   const [showAll, setShowAll] = (0, import_react132.useState)(false);
-  const entries3 = Array.isArray(raw) ? raw : EMPTY_DELEGATIONS;
-  if (entries3.length === 0) return null;
-  const active = entries3.filter((entry) => !TERMINAL_STATUSES.has(entry.status));
-  const settled = entries3.filter((entry) => TERMINAL_STATUSES.has(entry.status));
+  const entries4 = Array.isArray(raw) ? raw : EMPTY_DELEGATIONS;
+  if (entries4.length === 0) return null;
+  const active = entries4.filter((entry) => !TERMINAL_STATUSES.has(entry.status));
+  const settled = entries4.filter((entry) => TERMINAL_STATUSES.has(entry.status));
   const visibleSettled = showAll ? settled : settled.slice(0, RECENT_VISIBLE);
   const shown = [...active, ...visibleSettled];
   const jumpToResult = (resultSeq) => {
@@ -116272,7 +116277,7 @@ function MemberRow({ member, entry, room: room2, roster, actions }) {
 }
 function GroupOverview({ room: room2, roster, actions, usage, useWork, useComputer, openSettings }) {
   const members = room2.members.map((id) => roster.byId[id]).filter(Boolean);
-  const { entries: entries3 } = useMemberWork(room2, useWork, useComputer);
+  const { entries: entries4 } = useMemberWork(room2, useWork, useComputer);
   return [
     room2.notice ? (0, import_react133.createElement)(About, { key: "notice", title: "Notice", text: room2.notice }) : (0, import_react133.createElement)("button", { key: "notice", type: "button", className: "bt-more", onClick: openSettings }, t("Add a notice in group settings")),
     (0, import_react133.createElement)(GroupTodos, { key: "todos", room: room2, actions }),
@@ -116283,12 +116288,12 @@ function GroupOverview({ room: room2, roster, actions, usage, useWork, useComput
         "div",
         { className: "bt-members-head" },
         (0, import_react133.createElement)("div", { className: "bt-section-title" }, t("Members · {count}", { count: members.length })),
-        (0, import_react133.createElement)(StopRoomWork, { room: room2, entries: entries3, actions })
+        (0, import_react133.createElement)(StopRoomWork, { room: room2, entries: entries4, actions })
       ),
       (0, import_react133.createElement)("div", { className: "bt-members", role: "list" }, members.map((member) => (0, import_react133.createElement)(MemberRow, {
         key: member.id,
         member,
-        entry: entries3.find((item) => item.id === member.id),
+        entry: entries4.find((item) => item.id === member.id),
         room: room2,
         roster,
         actions
@@ -120961,7 +120966,7 @@ function createSessionHistory({
   maxEntries = DEFAULT_MAX_HISTORY
 } = {}) {
   const limit = Number.isInteger(maxEntries) && maxEntries > 0 ? maxEntries : DEFAULT_MAX_HISTORY;
-  let entries3 = [];
+  let entries4 = [];
   let index = -1;
   let observed = null;
   let pending = null;
@@ -120969,8 +120974,8 @@ function createSessionHistory({
   const compact2 = (isReachable, pinnedIndex) => {
     const kept = [];
     let nextIndex = -1;
-    for (let i = 0; i < entries3.length; i += 1) {
-      const item = entries3[i];
+    for (let i = 0; i < entries4.length; i += 1) {
+      const item = entries4[i];
       const keep = i === pinnedIndex || Boolean(isReachable(item));
       if (!keep) continue;
       const prev = kept.at(-1);
@@ -120981,25 +120986,25 @@ function createSessionHistory({
       kept.push(item);
       if (i === pinnedIndex) nextIndex = kept.length - 1;
     }
-    entries3 = kept;
+    entries4 = kept;
     if (nextIndex >= 0) index = nextIndex;
-    else if (entries3.length === 0) index = -1;
-    else index = Math.min(Math.max(0, index), entries3.length - 1);
+    else if (entries4.length === 0) index = -1;
+    else index = Math.min(Math.max(0, index), entries4.length - 1);
   };
   const record = (raw) => {
     if (!raw || typeof raw !== "object") return false;
     const entry = cloneEntry(raw);
     observed = entry;
     pending = null;
-    if (index >= 0 && sameNavigationTarget(entries3[index], entry)) return false;
-    if (index < entries3.length - 1) {
-      entries3 = entries3.slice(0, index + 1);
+    if (index >= 0 && sameNavigationTarget(entries4[index], entry)) return false;
+    if (index < entries4.length - 1) {
+      entries4 = entries4.slice(0, index + 1);
     }
-    entries3.push(entry);
-    index = entries3.length - 1;
-    if (entries3.length > limit) {
-      const excess = entries3.length - limit;
-      entries3 = entries3.slice(excess);
+    entries4.push(entry);
+    index = entries4.length - 1;
+    if (entries4.length > limit) {
+      const excess = entries4.length - limit;
+      entries4 = entries4.slice(excess);
       index = Math.max(0, index - excess);
     }
     return true;
@@ -121023,10 +121028,10 @@ function createSessionHistory({
   };
   const findTargetIndex = (direction, isReachable) => {
     const delta = direction === "back" ? -1 : direction === "forward" ? 1 : 0;
-    if (delta === 0 || index < 0 || entries3.length === 0) return -1;
-    const current2 = entries3[index];
-    for (let i = index + delta; i >= 0 && i < entries3.length; i += delta) {
-      const candidate = entries3[i];
+    if (delta === 0 || index < 0 || entries4.length === 0) return -1;
+    const current2 = entries4[index];
+    for (let i = index + delta; i >= 0 && i < entries4.length; i += delta) {
+      const candidate = entries4[i];
       if (!isReachable(candidate)) continue;
       if (sameNavigationTarget(candidate, current2)) continue;
       return i;
@@ -121034,15 +121039,15 @@ function createSessionHistory({
     return -1;
   };
   const step = (direction, isReachable = () => true) => {
-    if (index < 0 || entries3.length === 0) return null;
-    const current2 = entries3[index];
+    if (index < 0 || entries4.length === 0) return null;
+    const current2 = entries4[index];
     const targetIdx = findTargetIndex(direction, isReachable);
     if (targetIdx < 0) {
       const currentReachable = Boolean(isReachable(current2));
       compact2(isReachable, currentReachable ? index : -1);
       return null;
     }
-    const target = cloneEntry(entries3[targetIdx]);
+    const target = cloneEntry(entries4[targetIdx]);
     compact2(isReachable, targetIdx);
     if (observed !== null && sameNavigationTarget(observed, target)) {
       pending = null;
@@ -121062,12 +121067,12 @@ function createSessionHistory({
       pending = null;
     },
     reset: () => {
-      entries3 = [];
+      entries4 = [];
       index = -1;
       observed = null;
       pending = null;
     },
-    snapshot: () => ({ entries: entries3.map(cloneEntry), index })
+    snapshot: () => ({ entries: entries4.map(cloneEntry), index })
   };
 }
 function mouseSideButtonDirection(event) {
@@ -121387,7 +121392,7 @@ function commandEntries({ roster, actions }) {
 function installCommandActions(ctx, { roster, actions }) {
   return ctx.inject(["commandUi"], (scope) => {
     scope.effect(() => {
-      const entries3 = commandEntries({ roster, actions });
+      const entries4 = commandEntries({ roster, actions });
       const reportError2 = (name) => {
         const log = quietly(`command/${name}`);
         return (error) => {
@@ -121413,8 +121418,8 @@ function installCommandActions(ctx, { roster, actions }) {
         };
       };
       const disposers = [
-        ...entries3.contributions.filter((contribution) => contribution.name !== NEW_PART).map((contribution) => scope.commandUi.register(wrap3(contribution))),
-        ...entries3.decorations.map((decoration) => scope.commandUi.decorate(wrap3(decoration)))
+        ...entries4.contributions.filter((contribution) => contribution.name !== NEW_PART).map((contribution) => scope.commandUi.register(wrap3(contribution))),
+        ...entries4.decorations.map((decoration) => scope.commandUi.decorate(wrap3(decoration)))
       ];
       return () => {
         for (const dispose of disposers) {
@@ -122669,10 +122674,10 @@ function installAgentForks({ sessions: sessions2, ownerOf, hasAgent, pending, ad
     const hadPending = storagePending;
     const listed = sessions2.list.getSnapshot().byId ?? {};
     const stored = storage ? readJournal(storage) : null;
-    const entries3 = stored ? new Map(stored) : new Map(localJournal);
-    for (const [id, entry] of localJournal) if (!entries3.has(id)) entries3.set(id, entry);
+    const entries4 = stored ? new Map(stored) : new Map(localJournal);
+    for (const [id, entry] of localJournal) if (!entries4.has(id)) entries4.set(id, entry);
     if (stored !== null) storagePending = stored.size > 0;
-    for (const entry of entries3.values()) {
+    for (const entry of entries4.values()) {
       if (stopped) return;
       if (!hasAgent(entry.agentId)) continue;
       if (ownerOf(entry.sessionId) === entry.agentId) {
