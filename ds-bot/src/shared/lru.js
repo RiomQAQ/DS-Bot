@@ -11,6 +11,10 @@ export function lruGet(map, key) {
 }
 
 export function lruSet(map, key, value, max) {
+  if (!Number.isFinite(max) || max <= 0) {
+    map.clear()
+    return
+  }
   if (map.has(key)) map.delete(key)
   map.set(key, value)
   while (map.size > max) map.delete(map.keys().next().value)
