@@ -1,0 +1,3 @@
+agent-harness Fork canary branch (2026-12-20)
+Target: RiomQAQ/DS-Bot (Fork only, never upstream)
+Purpose: verify loop Fork-internal PR via zeroshot 17.7.0 + tools.publish_exit
