@@ -9,6 +9,7 @@ export function canonicalExecPath(execPath, realpath = realpathSync.native) {
   if (typeof execPath !== 'string' || execPath.trim() === '') return undefined
   try {
     const real = realpath(execPath)
+    if (typeof real !== 'string' || real.trim() === '') return undefined
     return real === execPath ? undefined : real
   } catch {
     return undefined
