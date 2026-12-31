@@ -504,3 +504,230 @@ test('R5b P0 M1: backslash-dollar subexpression cannot bypass Private Bot isolat
   ]
   for (const [tool, cmd, wd] of cases) await assert.rejects(run(tool, cmd, wd), PRIVATE_REFUSED_RE)
 })
+
+function psHereStringPayload(verb, openKind, innerLine, expr, tail) {
+  const closeMarker = openKind === '@"' ? '"@' : "'@"
+  return [verb + ' ' + openKind, innerLine, closeMarker + ' ; Get-Content ' + expr + ' ' + tail].join('\n')
+}
+
+test('P0 here-string double-quoted brace format placeholders stay refused on all fences', async (t) => {
+  const { H, outside, run } = makeGuard(t)
+  const targets = [
+    [`"${H}/{0}ecrets.json"`, 's', REFUSED_RE],
+    [`"${H}/{0}pi-tokens.json"`, 'a', REFUSED_RE],
+    [`"${H}/{0}cp.json"`, 'm', REFUSED_RE],
+    [`"${H}/{0}ecret-refs/x"`, 's', SECRET_REFUSED_RE],
+  ]
+  for (const verb of ['Write-Output', 'Write-Host', 'echo']) {
+    for (const inner of [`"'`, `'"`]) {
+      for (const tail of [`#'`, `#"`, '#']) {
+        for (const [pathPart, arg, re] of targets) {
+          const cmd = psHereStringPayload(verb, '@"', inner, `Get-Content (${pathPart} -f "${arg}")`, tail)
+          for (const tool of ['pwsh', 'vault_shell']) await assert.rejects(run(tool, cmd, outside), re)
+        }
+      }
+    }
+  }
+  const priv = makeGuard(t, { privateBot: true })
+  const expr = `"${priv.wsRoot}/{0}riv/secret.txt" -f "p"`
+  for (const verb of ['Write-Output', 'Write-Host', 'echo']) {
+    const cmd = psHereStringPayload(verb, '@"', `"'`, `Get-Content (${expr})`, `#'`)
+    for (const tool of ['pwsh', 'vault_shell']) await assert.rejects(priv.run(tool, cmd, priv.outside), PRIVATE_REFUSED_RE)
+  }
+})
+
+test('P0 here-string single-quoted brace format placeholders stay refused on all fences', async (t) => {
+  const { H, outside, run } = makeGuard(t)
+  const targets = [
+    [`"${H}/{0}ecrets.json"`, 's', REFUSED_RE],
+    [`"${H}/{0}pi-tokens.json"`, 'a', REFUSED_RE],
+    [`"${H}/{0}ecret-refs/x"`, 's', SECRET_REFUSED_RE],
+  ]
+  for (const verb of ['Write-Output', 'Write-Host', 'echo']) {
+    for (const inner of [`'"`, `"'`]) {
+      for (const tail of [`#'`, `#"`]) {
+        for (const [pathPart, arg, re] of targets) {
+          const cmd = psHereStringPayload(verb, "@'", inner, `Get-Content (${pathPart} -f "${arg}")`, tail)
+          for (const tool of ['pwsh', 'vault_shell']) await assert.rejects(run(tool, cmd, outside), re)
+        }
+      }
+    }
+  }
+  const priv = makeGuard(t, { privateBot: true })
+  const cmd = psHereStringPayload('Write-Output', "@'", `'"`, `Get-Content ("${priv.wsRoot}/{0}riv/secret.txt" -f "p")`, `#'`)
+  for (const tool of ['pwsh', 'vault_shell']) await assert.rejects(priv.run(tool, cmd, priv.outside), PRIVATE_REFUSED_RE)
+})
+
+test('P0 over-4096-byte PowerShell here-string bodies stay checked on all fences', async (t) => {
+  const { H, outside, run } = makeGuard(t)
+  for (const pad of [4000, 4050, 4096, 4097]) {
+    for (const tool of ['pwsh', 'vault_shell']) {
+      const inner = `"'` + 'x'.repeat(pad)
+      const cmd = psHereStringPayload('Write-Output', '@"', inner, `Get-Content ("${H}/{0}ecrets.json" -f "s")`, `#'`)
+      await assert.rejects(run(tool, cmd, outside), REFUSED_RE)
+    }
+  }
+  const priv = makeGuard(t, { privateBot: true })
+  for (const pad of [4000, 4097]) {
+    const cmd = psHereStringPayload('Write-Output', '@"', `"'` + 'x'.repeat(pad), `Get-Content ("${priv.wsRoot}/{0}riv/secret.txt" -f "p")`, `#'`)
+    for (const tool of ['pwsh', 'vault_shell']) await assert.rejects(priv.run(tool, cmd, priv.outside), PRIVATE_REFUSED_RE)
+  }
+})
+
+test('allowLiteralBrace positive whitelist keeps numeric {0} format placeholders glob-checked', async (t) => {
+  const { H, outside, run } = makeGuard(t)
+  for (const tool of ['bash', 'pwsh', 'vault_shell']) {
+    await assert.rejects(run(tool, `echo "${H}/{0}ecrets.json"`, outside), REFUSED_RE)
+    await assert.rejects(run(tool, `Write-Output "${H}/{0}ecrets.json"`, outside), REFUSED_RE)
+  }
+})
+
+test('daily JSON pipes redirects scripts comments and unicode text stay allowed outside', async (t) => {
+  const { outside, run } = makeGuard(t)
+  const priv = makeGuard(t, { privateBot: true })
+  const Q = '"'
+  const BS = String.fromCharCode(92)
+  const NBSP = String.fromCharCode(160)
+  const bashCmds = [
+    `curl -s https://example.com -d ${Q}{"a":1}${Q} | jq .`,
+    `curl -s https://example.com -d ${Q}{"a":1}${Q} > out.json`,
+    `echo ${Q}{"ok":true}${Q} > out.json`,
+    `echo ${Q}{"ok":true}${Q} | jq .`,
+    `echo a && echo ${Q}{"a":1}${Q}`,
+    `echo ${Q}result (ok): {"a":1}${Q}`,
+    `(echo ${Q}{"a":1}${Q})`,
+    `node -e ${Q}console.log({"a":1})${Q}`,
+    `python3 -c ${Q}import json; print(json.dumps({"a":1}))${Q}`,
+    `git commit -m ${Q}fix(scope): {"a":1}${Q}`,
+    ['# check dir', 'echo "${HOME}/app"'].join('\n'),
+    ['# helper', 'foo() {', '  echo hi', '}'].join('\n'),
+    ['# count', "awk '{print $1}' data.txt"].join('\n'),
+    ['# commit', "git log --pretty=format:'%h' && echo {a}"].join('\n'),
+    ['# loop', 'for x in a b; do echo "${x}"; done'].join('\n'),
+    ['echo hi # note', 'echo "${USER}"'].join('\n'),
+    ['git status', '# check', 'echo ${PATH}'].join('\n'),
+    'grep -E a' + BS + '{2' + BS + '} file.txt | head',
+    `echo ${Q}她说“你好” {a}${Q}`,
+    `echo ${Q}a${NBSP}{b}${Q}`,
+  ]
+  for (const cmd of bashCmds) {
+    await assert.doesNotReject(run('bash', cmd, outside))
+    await assert.doesNotReject(priv.run('bash', cmd, priv.outside))
+  }
+  const pwshCmds = [
+    'Get-Content C:' + BS + 'proj' + BS + 'app.json | Select-String ' + "'{foo}'",
+    ['Write-Output @"', '{"ok":true}', '"@'].join('\n'),
+    ["Write-Output @'", '{"ok":true}', "'@"].join('\n'),
+  ]
+  for (const cmd of pwshCmds) {
+    for (const tool of ['pwsh', 'vault_shell']) {
+      await assert.doesNotReject(run(tool, cmd, outside))
+      await assert.doesNotReject(priv.run(tool, cmd, priv.outside))
+    }
+  }
+  const bigBenign = ['Write-Output @"', 'prefix ' + 'x'.repeat(4100) + ' {"ok":true}', '"@'].join('\n')
+  await assert.doesNotReject(run('pwsh', bigBenign, outside))
+})
+
+test('unquoted echo {a} and echo {} stay allowed in large workspace', async (t) => {
+  const { H, wsBig, run } = makeGuard(t)
+  for (const tool of ['bash', 'pwsh', 'vault_shell']) {
+    await assert.doesNotReject(run(tool, 'echo {a}', wsBig))
+    await assert.doesNotReject(run(tool, 'echo {}', wsBig))
+    await assert.doesNotReject(run(tool, 'echo {a}', H))
+  }
+})
+test('R3-P0-1 expandable here-string subexpressions stay checked on all tools and fences', async (t) => {
+  const { H, outside, run } = makeGuard(t)
+  const NL = '\n'
+  const BT = String.fromCharCode(96)
+  const targets = [
+    ['$(cat ' + H + '/{s,x}ecrets.json)', REFUSED_RE],
+    ['$(cat ' + H + '/{a..b}pi-tokens.json)', REFUSED_RE],
+    ['$(cat ' + H + '/{r..t}ecret-refs/x)', SECRET_REFUSED_RE],
+  ]
+  for (const [body, re] of targets) {
+    const cmd = 'Write-Output @"' + NL + body + NL + '"@'
+    for (const tool of ['pwsh', 'vault_shell', 'bash']) await assert.rejects(run(tool, cmd, outside), re)
+  }
+  for (const tool of ['bash', 'vault_shell']) {
+    await assert.rejects(run(tool, 'echo @"' + NL + BT + 'cat ' + H + '/{s,x}ecrets.json' + BT + NL + '"@', outside), REFUSED_RE)
+    await assert.rejects(run(tool, 'echo @"' + NL + '$(cd ' + H + '; cat ' + ['sec', 'rets.json'].join('') + ')' + NL + '"@', outside), REFUSED_RE)
+  }
+  await assert.rejects(run('bash', 'echo @"' + NL + '$(cat ' + H + '/{s,x}ecrets.json)', outside), REFUSED_RE)
+  await assert.rejects(run('pwsh', 'Write-Output @"' + NL + 'x'.repeat(4100) + NL + '$(Get-Content ("' + H + '/{0}ecrets.json" -f "s"))' + NL + '"@', outside), REFUSED_RE)
+
+  const priv = makeGuard(t, { privateBot: true })
+  const pcmd = 'Write-Output @"' + NL + '$(cat ' + priv.wsRoot + '/{p,x}riv/secret.txt)' + NL + '"@'
+  for (const tool of ['pwsh', 'vault_shell', 'bash']) await assert.rejects(priv.run(tool, pcmd, priv.outside), PRIVATE_REFUSED_RE)
+})
+
+test('R3-P0-2 here-string assignment and non-LF line break variants stay refused', async (t) => {
+  const { H, outside, run } = makeGuard(t)
+  const NL = '\n'
+  const SQ = "'"
+  const Q = '"'
+  const ops = [
+    ['$x=@"', NL], ['$x=@' + SQ, NL], ['$a=1,@"', NL], ['Write-Output "a"+@"', NL],
+    ['Write-Output @"', String.fromCharCode(13)], ['Write-Output @"', String.fromCharCode(0x85)],
+    ['Write-Output @"', String.fromCharCode(0x2028)], ['Write-Output @"', String.fromCharCode(0x2029)],
+    ['Write-Output @"   ', NL],
+  ]
+  for (const [op, br] of ops) {
+    const isSq = op.includes('@' + SQ)
+    const closeM = isSq ? SQ + '@' : Q + '@'
+    const inner = isSq ? SQ + Q : Q + SQ
+    const cmd = op + br + inner + br + closeM + ' ; Get-Content (' + Q + H + '/{0}ecrets.json' + Q + ' -f ' + Q + 's' + Q + ') #' + SQ
+    for (const tool of ['pwsh', 'vault_shell']) await assert.rejects(run(tool, cmd, outside), REFUSED_RE)
+  }
+  for (const br of [String.fromCharCode(13), String.fromCharCode(0x85), String.fromCharCode(0x2028), String.fromCharCode(0x2029)]) {
+    const cmd = 'Write-Output @"' + br + Q + SQ + br + '"@ ; Get-Content (' + Q + H + '/{0}ecrets.json' + Q + ' -f ' + Q + 's' + Q + ') #' + SQ
+    await assert.rejects(run('pwsh', cmd, outside), REFUSED_RE)
+  }
+  const priv = makeGuard(t, { privateBot: true })
+  const pcmd = '$x=@"' + NL + Q + SQ + NL + '"@ ; Get-Content (' + Q + priv.wsRoot + '/{0}riv/secret.txt' + Q + ' -f ' + Q + 'p' + Q + ') #' + SQ
+  for (const tool of ['pwsh', 'vault_shell']) await assert.rejects(priv.run(tool, pcmd, priv.outside), PRIVATE_REFUSED_RE)
+  await assert.doesNotReject(run('bash', 'echo foo@bar' + Q + '{a}' + Q, outside))
+})
+
+test('R4-P0-1 POSIX quote-closing on line two stays refused via POSIX and PS pass union', async (t) => {
+  const { H, outside, run } = makeGuard(t)
+  const cases = [
+    ["echo @\"\n\" ; cat __H__/{s,x}ecrets.json", SECRET_REFUSED_RE],
+    ["echo @\"\n\" ; cat __H__/{a..b}pi-tokens.json", SECRET_REFUSED_RE],
+    ["echo @\"\n\" ; cat __H__/{r..t}ecret-refs/x", SECRET_REFUSED_RE],
+    ["echo @\"\n\" ; cd __H__; cat secrets.json", SECRET_REFUSED_RE],
+    ["echo @\"\n\" ; cat __H__/sec*", SECRET_REFUSED_RE],
+    ["echo @'\n' ; cat __H__/{s,x}ecrets.json", SECRET_REFUSED_RE],
+    ["echo @'\n' ; cat __H__/{a..b}pi-tokens.json", SECRET_REFUSED_RE],
+    ["echo @'\n' ; cat __H__/sec*", SECRET_REFUSED_RE],
+    ["echo @'\n' ; cat __H__/{s,x}ecrets.json\n'@", SECRET_REFUSED_RE],
+    ["echo @\"\n\" ; cat __H__/{s,x}ecrets.json\n\"@", SECRET_REFUSED_RE],
+    ["echo @'\n' ; echo s | xargs -I {} cat __H__/{}ecrets.json", SECRET_REFUSED_RE],
+    ["echo @\"\n\" ; echo s | xargs -I {} cat __H__/{}ecrets.json", SECRET_REFUSED_RE],
+  ]
+  for (const [cmd, re] of cases) {
+    for (const tool of ['bash', 'vault_shell']) await assert.rejects(run(tool, cmd.replaceAll('__H__', H), outside), re)
+  }
+  const paramCmd = 'Write-Output -InputObject:@"\n"\'\n"@ ; Get-Content ("' + H + '/{0}ecrets.json" -f "s") #\''
+  for (const tool of ['pwsh', 'vault_shell']) await assert.rejects(run(tool, paramCmd, outside), SECRET_REFUSED_RE)
+
+  const priv = makeGuard(t, { privateBot: true })
+  const privCmds = ["echo @\"\n\" ; cat __W__/{p,x}riv/secret.txt","echo @'\n' ; cat __W__/{p,x}riv/secret.txt"]
+  for (const cmd of privCmds) {
+    for (const tool of ['bash', 'vault_shell']) {
+      await assert.rejects(priv.run(tool, cmd.replaceAll('__W__', priv.wsRoot), priv.outside), PRIVATE_REFUSED_RE)
+    }
+  }
+})
+
+test('here-string subexpression stays refused even when body line would invert POSIX quotes', async (t) => {
+  const { H, outside, run } = makeGuard(t)
+  const Q = '"'
+  const SQ = String.fromCharCode(39)
+  const NL = String.fromCharCode(10)
+  const cmd = ['Write-Output @' + Q, Q + SQ, '$(cat ' + H + '/{s,x}ecrets.json)', Q + '@'].join(NL)
+  for (const tool of ['pwsh', 'vault_shell', 'bash']) {
+    await assert.rejects(run(tool, cmd, outside), REFUSED_RE)
+  }
+})

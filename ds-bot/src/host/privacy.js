@@ -581,8 +581,19 @@ const NON_FILE_SHELL_COMMANDS = new Set([
 const LITERAL_BRACE_SAFE_COMMANDS = new Set([
   'echo', 'printf', 'write-output', 'write-host',
 ])
-// PowerShell treats U+2018-U+201F as quotes and U+0085/U+2028/U+2029 as line breaks.
-const PS_SMART_QUOTE_RE = /[\u2018-\u201f\u0085\u2028\u2029]/
+// Literal-brace grammar: plain ASCII words and balanced quotes only.
+const PS_HERE_STRING_OPEN_RE = /@['"][ \t]*(?:\r\n|[\r\n\u0085\u2028\u2029])/
+const LITERAL_BRACE_TEXT_RE = /^[A-Za-z0-9 '"{}:.,/_-]+$/
+const BRACE_PLACEHOLDER_RE = /\{\d/
+const isLiteralBraceText = (text) => {
+  if (!LITERAL_BRACE_TEXT_RE.test(text) || BRACE_PLACEHOLDER_RE.test(text)) return false
+  let quote = null
+  for (const ch of text) {
+    if (ch === quote) quote = null
+    else if (quote === null && (ch === "'" || ch === '"')) quote = ch
+  }
+  return quote === null
+}
 const IMPLICIT_CWD_COMMANDS = new Set([
   'ls', 'll', 'la', 'dir', 'find', 'fd', 'fdfind', 'du', 'tree',
   'rg', 'ag', 'ack', 'get-childitem', 'gci',
@@ -3163,10 +3174,11 @@ function detectInlineInterpreterHostAccess(code, vars, { homeRoot, dshRoots = []
   return false
 }
 
+const psLineBreakLen = (text, idx) => text[idx] === '\r' ? (text[idx + 1] === '\n' ? 2 : 1) : (text[idx] === '\n' || text[idx] === '\u0085' || text[idx] === '\u2028' || text[idx] === '\u2029' ? 1 : 0)
 // Parses shell command text into a flow of simple-command token arrays plus subshell
 // push/pop markers and trailing separators (`&&`, `||`, `|`, `;`, etc.) so callers can
 // track `cd` / `pushd` / `Set-Location` across chains and subshells accurately.
-function parseShellFlow(text, flowMeta = null) {
+function parseShellFlow(text, flowMeta = null, hereString = false) {
   const events = []
   let current = []
   let buf = ''
@@ -3218,6 +3230,24 @@ function parseShellFlow(text, flowMeta = null) {
       }
       continue
     }
+    if (quote === '@"' || quote === "@'") {
+      const dq = quote === '@"'
+      if (ch === quote[1] && text[i + 1] === '@' && (i === 0 || psLineBreakLen(text, i - 1) > 0)) {
+        quote = null
+        i += 1
+      } else if (dq && ((ch === '$' && text[i + 1] === '(') || ch === '`')) {
+        const kind = ch === '$' ? '$(' : '`'
+        frames.push({ kind, outerQuote: quote })
+        quote = null
+        flushSegment(kind)
+        events.push({ kind: 'push' })
+        if (kind === '$(') i += 1
+      } else {
+        startToken()
+        buf += ch
+      }
+      continue
+    }
     if (quote === '"') {
       if (ch === '"') {
         quote = null
@@ -3244,6 +3274,20 @@ function parseShellFlow(text, flowMeta = null) {
       continue
     }
     if (ch === '\\') unquotedBackslash = true
+    // PowerShell here-string opener: @' or @" at word start (or after = , +) then a newline.
+    if (hereString && ch === '@' && (text[i + 1] === "'" || text[i + 1] === '"') && (!hasToken || text[i - 1] === '=' || text[i - 1] === ',' || text[i - 1] === '+' || text[i - 1] === ':')) {
+      let opEnd = i + 2
+      while (opEnd < text.length && (text[opEnd] === ' ' || text[opEnd] === '\t')) opEnd += 1
+      const lb = psLineBreakLen(text, opEnd)
+      if (lb > 0) {
+        startToken()
+        tokenQuoted = true
+        buf = ''
+        quote = '@' + text[i + 1]
+        i = opEnd + lb - 1
+        continue
+      }
+    }
     if (ch === "'" || ch === '"') {
       startToken()
       tokenQuoted = true
@@ -4852,6 +4896,7 @@ function analyzeShellFlow(rawText, initialBase, vars, {
   initialUncertain = false,
   checkUncertainCwd = false,
   depth = 0,
+  hereString = false,
 } = {}) {
   const candidates = []
   const seen = new Set()
@@ -4907,7 +4952,7 @@ function analyzeShellFlow(rawText, initialBase, vars, {
   }
 
   const flowMeta = {}
-  const events = parseShellFlow(rawText, flowMeta)
+  const events = parseShellFlow(rawText, flowMeta, hereString)
   for (let evIdx = 0; evIdx < events.length; evIdx += 1) {
     const event = events[evIdx]
     if (event.kind === 'push') {
@@ -5082,11 +5127,10 @@ function analyzeShellFlow(rawText, initialBase, vars, {
     }
 
     const allowLiteralBrace = depth === 0 && initialPrevBases === undefined
-      && events.length === 1 && !inPipeline && !flowMeta.unclosedQuote && !flowMeta.unquotedBackslash
-      && !flowMeta.dqEscapedQuote && !PS_SMART_QUOTE_RE.test(rawText)
+      && events.length === 1 && !inPipeline
       && cmdIdx === 0 && tokens.length === rawTokens.length
-      && LITERAL_BRACE_SAFE_COMMANDS.has(tokens[0].value.toLowerCase())
-      && !tokens.some(t => t.redir) && !rawTokens.some(t => t.unquotedHash) && !rawText.includes("$'")
+      && LITERAL_BRACE_SAFE_COMMANDS.has(tokens[0].value.toLowerCase()) && !tokens[0].quoted
+      && !tokens.some(t => t.redir) && isLiteralBraceText(rawText)
 
     for (let i = 0; i < tokens.length; i += 1) {
       const tok = tokens[i]
@@ -5125,6 +5169,13 @@ function analyzeShellFlow(rawText, initialBase, vars, {
     prevSep = nextSep
   }
   restoreAndFallback()
+  if (!hereString && depth === 0 && PS_HERE_STRING_OPEN_RE.test(rawText)) {
+    const alt = analyzeShellFlow(rawText, initialBase, vars, {
+      initialBases, initialPrevBases, initialLocalVars, initialUncertain, checkUncertainCwd, hereString: true,
+    })
+    for (const c of alt.candidates) addCandidate(c.raw, c.baseDir, c.isGlob, c.isCdTarget, c.search)
+    uncertainCwdBlocked = uncertainCwdBlocked || alt.uncertainCwdBlocked
+  }
   return {
     candidates,
     uncertainCwdBlocked,
