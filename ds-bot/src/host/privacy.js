@@ -4049,18 +4049,35 @@ function applyShellAssignments(tokens, vars, bases, localVars, { conditional = f
 }
 
 const INLINE_SHELL_CMDS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'pwsh', 'powershell', 'cmd'])
-const CROSS_PHASE_CMDS = new Set(['eval', 'env', 'source', '.', 'command', 'builtin', 'xargs', 'exec'])
 const INLINE_INTERPRETER_RE = /^(?:python(?:2|3(?:\.\d+)?)?|py|node|nodejs|deno|bun|ruby|perl|php|pwsh|powershell|osascript|lua)$/i
-function hasCrossPhaseToken(tokens) {
-  const nonRedir = tokens.filter(t => !t.redir), ci = skipCommandWrappers(nonRedir), ct = ci !== -1 ? nonRedir[ci] : null
-  if (ct !== null && !ct.value.includes('=') && (ct.value.includes('\\') || ct.value.includes('$') || ct.value.includes('%'))) return true
-  return tokens.some((t) => {
-    if (t.singleQuotedVar) return true
-    if (t.redir) return false
-    const name = normalizeCommandName(t.value)
-    const bare = t.value.includes('\\') ? normalizeCommandName(t.value.replaceAll('\\', '')) : name
-    return INLINE_SHELL_CMDS.has(name) || INLINE_SHELL_CMDS.has(bare) || CROSS_PHASE_CMDS.has(name) || CROSS_PHASE_CMDS.has(bare) || INLINE_INTERPRETER_RE.test(name) || INLINE_INTERPRETER_RE.test(bare)
-  })
+const SAFE_BIND_CMDS = new Set('echo cat ls pwd true false test [ [[ : head tail wc stat file basename dirname readlink realpath grep write-output write-host get-content get-item get-childitem test-path get-appxpackage'.split(' '))
+const SAFE_BIND_KEYWORDS = new Set('if then else elif fi for foreach do done while until select case esac in { } !'.split(' '))
+const BIND_ASSIGN_RE = /^(?:\$)?[A-Za-z_][A-Za-z0-9_.:]*\+?=/
+function bindUnsafe(tokens) {
+  const list = tokens.filter(t => !t.redir)
+  if (list.some(t => t.singleQuotedVar)) return true
+  for (let i = 0; i < list.length; i += 1) {
+    const t = list[i]
+    const v = t.value
+    if (SAFE_BIND_KEYWORDS.has(v.toLowerCase())) continue
+    if (BIND_ASSIGN_RE.test(v)) {
+      const m = /^\$[^=]+=([A-Za-z][\w.-]*)$/.exec(v)
+      if (m && list[i + 1]?.value.startsWith('-')) return !SAFE_BIND_CMDS.has(normalizeCommandName(m[1]))
+      continue
+    }
+    if (t.quoted) return !SAFE_BIND_CMDS.has(normalizeCommandName(v))
+    if (/^[$%]/.test(v)) return !((list[i + 1]?.value.toLowerCase() === 'in') || (list.length === 1 && tokens.length === 1))
+    return !SAFE_BIND_CMDS.has(normalizeCommandName(v)) && !SAFE_BIND_CMDS.has(v.includes('\\') ? normalizeCommandName(v.replaceAll('\\', '')) : normalizeCommandName(v))
+  }
+  return false
+}
+function scriptAllowsBind(rawText, events, isPowerShell) {
+  if (/\\\$|\$["']|%["']|\$\(|`|(?:^|[;&|\n])\s*\(|\b(?:then|do|else)\s*\(/.test(rawText)) return false
+  if (!isPowerShell && /\b(?:if|then|else|elif|fi|for|while|until|select|case|esac|do|done)\b/.test(rawText)) return false
+  return !events.some((ev, i) => ev.kind === 'cmd' && (
+    ['|', '&&', '||', '&'].includes(ev.nextSep)
+    || (!(isPowerShell && events[i - 1]?.kind === 'push' && events[i - 2]?.nextSep === '(' && events[i - 2]?.tokens?.length > 0)
+      && bindUnsafe((ev.tokens ?? []).filter(t => !t.redir)))))
 }
 
 function extractInlineShellScripts(tokens) {
@@ -4964,6 +4981,7 @@ function analyzeShellFlow(rawText, initialBase, vars, {
   }
 
   const events = parseShellFlow(rawText)
+  const allowBindScript = scriptAllowsBind(rawText, events, vars.isPowerShell)
   for (let evIdx = 0; evIdx < events.length; evIdx += 1) {
     const event = events[evIdx]
     if (event.kind === 'push') {
@@ -4995,7 +5013,6 @@ function analyzeShellFlow(rawText, initialBase, vars, {
     const prevLoopDepth = loopDepth
     const stripped = stripShellCompoundKeywords(rawTokens, branchDepth, loopDepth)
     const tokens = stripped.tokens
-    const allowBindCmd = !hasCrossPhaseToken(tokens) && !rawText.includes('\\$')
     branchDepth = stripped.branchDepth
     loopDepth = stripped.loopDepth
 
@@ -5005,7 +5022,7 @@ function analyzeShellFlow(rawText, initialBase, vars, {
     // post-loop checks in strictly O(N) total work.
     if (prevLoopDepth === 0 && stripped.openedLoop) {
       const loopEndIdx = findMatchingLoopEnd(events, evIdx)
-      const { cwdWidened } = widenLoopBody(events, evIdx, loopEndIdx, vars, localVars, cwdSet, cwdStack.length, allowBindCmd)
+      const { cwdWidened } = widenLoopBody(events, evIdx, loopEndIdx, vars, localVars, cwdSet, cwdStack.length)
       if (cwdWidened) cwdUncertain = true
     }
 
@@ -5024,7 +5041,7 @@ function analyzeShellFlow(rawText, initialBase, vars, {
       for (let wi = 3; wi < rawTokens.length; wi += 1) {
         if (rawTokens[wi].redir) continue
         for (const baseDir of bases) {
-          const meta = expandShellTokenVariantsWithMeta(rawTokens[wi].value, vars, baseDir, localVars, 0, allowBindCmd)
+          const meta = expandShellTokenVariantsWithMeta(rawTokens[wi].value, vars, baseDir, localVars)
           expandedWords.push(...meta.values)
           if (meta.indeterminate) expandedWords.push(SHELL_VAR_INDETERMINATE)
         }
@@ -5032,7 +5049,7 @@ function analyzeShellFlow(rawText, initialBase, vars, {
       recordLocalVar(localVars, loopVar, expandedWords, { conditional: true })
     }
 
-    const { cmdVars } = applyShellAssignments(tokens, vars, bases, localVars, { conditional, allowBindOpt: allowBindCmd })
+    const { cmdVars } = applyShellAssignments(tokens, vars, bases, localVars, { conditional, allowBindOpt: allowBindScript })
     const exempt = searchPatternTokenIndices(tokens)
     const recursiveInfo = analyzeRecursiveCommand(tokens, exempt)
     const cdInfo = extractCdTarget(tokens)
@@ -5167,7 +5184,7 @@ function analyzeShellFlow(rawText, initialBase, vars, {
         pieces.push(inlinePath)
       }
       for (const baseDir of bases) {
-        for (const piece of pieces) pushSubCands(piece, baseDir, cmdVars, isRecursiveTarget, skipIndeterminateGlob, allowBindCmd)
+        for (const piece of pieces) pushSubCands(piece, baseDir, cmdVars, isRecursiveTarget, skipIndeterminateGlob, allowBindScript)
       }
     }
     if (!openedAndChainCd && nextSep !== '&&') {
@@ -5462,6 +5479,7 @@ export function install(rt) {
     }
     const prevCwds = new Set(existing?.prevCwds ?? activeCwds)
     const localVars = cloneLocalVars(existing?.localVars)
+    localVars.disableBind = true
     const cwdUncertain = existing !== undefined
       ? (existing.cwdUncertain && liveCwd === undefined)
       : (liveCwd === undefined)
@@ -5632,6 +5650,7 @@ export function install(rt) {
       const branchStack = []
       let prevSep = ''
       const events = parseShellFlow(rawText)
+      const allowBindScript = scriptAllowsBind(rawText, events, vars.isPowerShell)
       for (let evIdx = 0; evIdx < events.length; evIdx += 1) {
         const event = events[evIdx]
         if (event.kind === 'push') {
@@ -5655,12 +5674,11 @@ export function install(rt) {
         const prevLoopDepth = loopDepth
         const stripped = stripShellCompoundKeywords(rawTokens, branchDepth, loopDepth)
         const tokens = stripped.tokens
-        const allowBindCmd = !hasCrossPhaseToken(tokens) && !rawText.includes('\\$')
         branchDepth = stripped.branchDepth
         loopDepth = stripped.loopDepth
         if (prevLoopDepth === 0 && stripped.openedLoop) {
           const loopEndIdx = findMatchingLoopEnd(events, evIdx)
-          widenLoopBody(events, evIdx, loopEndIdx, activeVars, localVars, new Set(baseList.filter(Boolean)), varStack.length, allowBindCmd)
+          widenLoopBody(events, evIdx, loopEndIdx, activeVars, localVars, new Set(baseList.filter(Boolean)), varStack.length, allowBindScript)
         }
         const conditional = prevSep === '&&' || prevSep === '||' || prevSep === '|' || branchDepth > 0
         if (rawTokens.length >= 4 && !rawTokens[0].quoted && !rawTokens[0].redir
@@ -5672,19 +5690,19 @@ export function install(rt) {
           for (let wi = 3; wi < rawTokens.length; wi += 1) {
             if (rawTokens[wi].redir) continue
             for (const baseDir of baseList) {
-              const meta = expandShellTokenVariantsWithMeta(rawTokens[wi].value, activeVars, baseDir, localVars, 0, allowBindCmd)
+              const meta = expandShellTokenVariantsWithMeta(rawTokens[wi].value, activeVars, baseDir, localVars, 0, allowBindScript)
               expandedWords.push(...meta.values)
               if (meta.indeterminate) expandedWords.push(SHELL_VAR_INDETERMINATE)
             }
           }
           recordLocalVar(localVars, loopVar, expandedWords, { conditional: true })
         }
-        const { cmdVars } = applyShellAssignments(tokens, activeVars, baseList, localVars, { conditional, allowBindOpt: allowBindCmd })
+        const { cmdVars } = applyShellAssignments(tokens, activeVars, baseList, localVars, { conditional, allowBindOpt: allowBindScript })
         for (const baseDir of baseList) {
           const expandedLine = []
           for (const tok of tokens) {
             if (!tok.value) continue
-            const variants = expandShellTokenVariants(tok.value, activeVars, baseDir, cmdVars, 0, allowBindCmd)
+            const variants = expandShellTokenVariants(tok.value, activeVars, baseDir, cmdVars, 0, allowBindScript)
             for (const variant of variants) {
               if (variant !== tok.value) add(variant)
             }
@@ -7694,6 +7712,7 @@ export function install(rt) {
     const self = await toolCallerBotId(rt, exec)
     const runExecution = async () => {
       const execCache = createExecCache()
+      execCache.getVars().isPowerShell = exec.name === 'pwsh' || exec.name === 'powershell'
       const termCtx = exec.name === 'terminal_send'
         ? prepareTerminalSendContext(exec, self, execCache.getVars())
         : undefined

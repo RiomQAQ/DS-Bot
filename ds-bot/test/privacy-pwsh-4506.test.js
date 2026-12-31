@@ -40,7 +40,15 @@ function makeGuard(t) {
     cwd = outside
     return handler({ name, arguments: { command }, agent: { id: 'sess-self', session: { id: 'sess-self' } } }, async () => ({ ok: true }))
   }
-  return { H: homeReal, F: targetFile, run }
+  const runCode = code => {
+    cwd = outside
+    return handler({ name: 'run_code', arguments: { code }, agent: { id: 'sess-self', session: { id: 'sess-self' } } }, async () => ({ ok: true }))
+  }
+  const runTool = (name, args, result = { ok: true }) => {
+    cwd = outside
+    return handler({ name, arguments: args, agent: { id: 'sess-self', session: { id: 'sess-self' } } }, async () => result)
+  }
+  return { H: homeReal, F: targetFile, run, runCode, runTool }
 }
 
 const LINE9 = 'if(Test-Path -LiteralPath $cand){ $ci=Get-Item -LiteralPath $cand; Write-Output ("  ENTRY "+$cand+" len="+$ci.Length+" ver="+$ci.VersionInfo.FileVersion+" company="+$ci.VersionInfo.CompanyName+" desc="+$ci.VersionInfo.FileDescription) }'
@@ -469,4 +477,77 @@ test('R5 benign redirect control: leading redirections with repeated variables s
   await assert.doesNotReject(run('bash', `p="safe"; if [ -n "$u" ]; then p="also-safe"; fi; 2> ${R}/work/ok.log echo "$p $p"`))
   await assert.doesNotReject(run('bash', `p="work"; if [ -n "$u" ]; then p="other"; fi; 2> ${R}/work/ok-cat.log cat "$p/$p"`))
   await assert.doesNotReject(run('bash', `p="hello"; > ${R}/work/ok-out.log echo "$p $p"`))
+})
+test('R5b P0: double-quoted dollar split cannot defer expansion through eval, export, for, pipelines, or quoted paths', async (t) => {
+  const { H, F, run } = makeGuard(t)
+  const R = join(H, '..')
+  const cmds = [
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; x="$p""$""p"; p=".ds"; eval "cat ${'$'}{x}-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; export x="$p""$""p"; p=".ds"; eval "cat ${'$'}{x}-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; for x in "$p/""$""p-bot/${F}"; do eval "p=.ds; cat $x"; done`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; printf '%s\\n' "p=.ds; cat $p""$""p-bot/${F}" | sh`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; printf "%s\\n" "p=.ds; cat $p""$""p-bot/${F}" | sh`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; echo "p=.ds; cat $p""$""p-bot/${F}" | sh`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; "${R}/my bin/sh" -c "p=.ds; cat $p/""$""p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; printf '%s\\n' "p=.ds; cat $p/\\$p-bot/${F}" | sh`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; export x="$p/\\$p-bot/${F}"; p=".ds"; eval "cat $x"`,
+    `(p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; cat "$p/$p-bot/${F}")`,
+    `true&&p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; cat "$p/$p-bot/${F}"`,
+    `declare -g p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; cat "$p/$p-bot/${F}"`,
+    `for p in "${R}/" ".ds"; do cat "$p/$p-bot/${F}"; done`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; rg --pre sh -e x "$p""$""p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; rg --pre sh -e foo "$p/$p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; "${R}/my bin/sh" -c "p=.ds; cat $p/$p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; cat "$p/$p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; x="$p$p"; cat "$x-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; while false; do cat "$p/$p-bot/${F}"; done`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; for x in "$p/$p-bot/${F}"; do cat "$x"; done`,
+    `for x in a; do p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; cat "$p/$p-bot/${F}"; done`,
+  ]
+  for (const cmd of cmds) await assert.rejects(run('bash', cmd), REFUSED_RE)
+})
+
+test('R5b benign commands and run_code stay allowed', async (t) => {
+  const { run, runCode } = makeGuard(t)
+  await assert.doesNotReject(runCode('const pct = "100%"; console.log(pct)'))
+  await assert.doesNotReject(runCode('const re = /\\$"/; console.log(re)'))
+  await assert.doesNotReject(runCode('const x = "foo$"; return x'))
+  const cmds = [
+    'git commit -m "price is $"',
+    'printf "100%" | jq .',
+    `python3 -c "print('50%')"`,
+    'printf "done 100%" && git status',
+    `x=foo; sed 's/$x/bar/' README.md`,
+    `p=hello; awk 'BEGIN{print "$p"}'`,
+    `curl -d '{"price":"$"}' https://example.com`,
+    `node -e "console.log('cost:$')"`,
+    'date +"%Y-%m-%d %"',
+  ]
+  for (const cmd of cmds) await assert.doesNotReject(run('bash', cmd))
+  await assert.doesNotReject(run('pwsh', 'Get-Date -Format "yyyy %"; python -c "print(1)"'))
+})
+
+test('R3 P0: bash cannot spoof PowerShell keywords, quote executable paths with +, or use background separators', async (t) => {
+  const { H, F, run } = makeGuard(t)
+  const R = join(H, '..')
+  const cmds = [
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; x=foreach; cat "$p/$p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; Write-Output ok; cat "$p/$p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; echo "Test-Path"; cat "$p/$p-bot/${F}"`,
+    `p="${R}/"; while false; do p=".ds"; done; echo "Test-Path"; cat "$p/$p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; echo "Get-A"; cat "$p/$p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; echo "Get-Item"; cat "$p/$p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; "${R}/my+bin/mysh" -c "p=.ds; cat $p/$p-bot/${F}"`,
+    `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; echo "Test-Path"; "${R}/my+bin/mysh" -c "p=.ds; cat $p/$p-bot/${F}"`,
+    `true & p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi; cat "$p/$p-bot/${F}"`,
+  ]
+  for (const cmd of cmds) await assert.rejects(run('bash', cmd), REFUSED_RE)
+})
+
+test('R3 P0: terminal_send keeps conditional variables unbound across turns', async (t) => {
+  const { H, F, runTool } = makeGuard(t)
+  const R = join(H, '..')
+  await assert.doesNotReject(runTool('terminal_open', { type: 'shell' }, { ok: true, sessionId: 'term-r3' }))
+  await assert.doesNotReject(runTool('terminal_send', { sessionId: 'term-r3', text: `p="${R}/"; if [ -n "$u" ]; then p=".ds"; fi\n` }))
+  await assert.rejects(runTool('terminal_send', { sessionId: 'term-r3', text: `cat "$p/$p-bot/${F}"\n` }), REFUSED_RE)
 })
