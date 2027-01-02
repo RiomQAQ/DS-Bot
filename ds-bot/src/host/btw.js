@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { replaceFile } from './files.js'
 import { assembleLlmStream } from './models.js'
 import { clip, estimateTokens, headOf, textOf } from './text.js'
+import { markPrefixReusableCompaction } from './cache-prefix.js'
 
 export const RESTART_ERROR = 'DS Bot restarted before this answer finished.'
 export const TOOL_ERROR = 'The model called a tool again after being told not to, so this aside was not answered.'
@@ -210,68 +211,182 @@ const ASIDE_MIN_OUTPUT = 1_024
 const ASIDE_IMAGE_TOKENS = 1_600
 
 // Token price of one side-chat message, matching the host's context accounting.
+const safeJson = (value) => {
+  try { return JSON.stringify(value) ?? '' } catch { return '' }
+}
+const asideBlockText = block => typeof block?.text === 'string' && block.text !== '' ? block.text : typeof block?.thinking === 'string' ? block.thinking : ''
 const asideMessageTokens = (message) => {
   const content = message?.content
   if (typeof content === 'string') return estimateTokens(content) + 8
   if (!Array.isArray(content)) return 8
   let tokens = 8
   for (const block of content) {
-    if (block?.type === 'text' || block?.type === 'reasoning') tokens += estimateTokens(String(block.text ?? block.thinking ?? '')) + 4
-    else if (block?.type === 'tool-call') tokens += estimateTokens(String(block.name ?? '') + (typeof block.arguments === 'string' ? block.arguments : JSON.stringify(block.arguments ?? ''))) + 4
-    else tokens += block?.type === 'image' ? ASIDE_IMAGE_TOKENS : estimateTokens(JSON.stringify(block) ?? '') + 4
+    if (block?.type === 'text' || block?.type === 'reasoning') tokens += estimateTokens(asideBlockText(block)) + 4
+    else if (block?.type === 'tool-call' || block?.type === 'tool_use') {
+      const rawArgs = block.arguments ?? block.input
+      const args = typeof rawArgs === 'string' ? rawArgs : rawArgs === undefined ? '' : safeJson(rawArgs)
+      tokens += estimateTokens(String(block.name ?? '') + args) + 4
+    } else if (block?.type === 'tool-result' || block?.type === 'tool_result') {
+      const inner = typeof block.content === 'string' ? block.content : textOf(block.content)
+      tokens += estimateTokens(inner) + 4
+      if (Array.isArray(block.content)) for (const sub of block.content) if (sub?.type === 'image') tokens += ASIDE_IMAGE_TOKENS
+    } else tokens += block?.type === 'image' ? ASIDE_IMAGE_TOKENS : estimateTokens(safeJson(block)) + 4
   }
   return tokens
 }
 const asideTokensOf = messages => (messages ?? []).reduce((sum, message) => sum + asideMessageTokens(message), 0)
+function visibleTextOf(message) {
+  const content = typeof message?.content === 'string' ? [{ type: 'text', text: message.content }] : (Array.isArray(message?.content) ? message.content : [])
+  const text = content.filter(block => block?.type === 'text').map(block => String(block.text ?? '')).join('\n').trim()
+  if (text !== '') return text
+  return content.filter(block => block?.type === 'reasoning').map(block => asideBlockText(block)).join('\n').trim()
+}
+function clipBlockText(block, limit) {
+  if (block?.type === 'reasoning') {
+    const out = { ...block }
+    const clipField = value => typeof value !== 'string' || value.length <= limit ? value : `${headOf(value, Math.max(1, limit))}…`
+    const text = typeof block.text === 'string' ? block.text : ''
+    const thinking = typeof block.thinking === 'string' ? block.thinking : ''
+    const truncated = text.length > limit || thinking.length > limit || (!text && !thinking && asideBlockText(block).length > limit)
+    if (typeof block.text === 'string') out.text = clipField(block.text)
+    if (typeof block.thinking === 'string') out.thinking = clipField(block.thinking)
+    if (typeof block.text !== 'string' && typeof block.thinking !== 'string') out.text = clipField(asideBlockText(block))
+    if (truncated) for (const key of ['signature', 'thinkingSignature', 'encrypted_content', 'encryptedContent', 'redactedContent', 'redacted_content']) delete out[key]
+    return out
+  }
+  const raw = typeof block?.text === 'string' ? block.text : ''
+  return { ...block, text: raw.length <= limit ? raw : `${headOf(raw, Math.max(1, limit))}…` }
+}
 function clipAsideMessage(message, maxTokens) {
   if (asideMessageTokens(message) <= maxTokens) return message
   const content = typeof message?.content === 'string' ? [{ type: 'text', text: message.content }] : (Array.isArray(message?.content) ? message.content : [])
-  const text = content.filter(block => block?.type === 'text').map(block => String(block.text ?? '')).join('\n')
-  if (text === '' || maxTokens <= 13) return undefined
-  let end = Math.min(text.length, Math.max(1, Math.floor((maxTokens - 13) * text.length / Math.max(1, estimateTokens(text)))))
-  while (end > 0) {
-    const candidate = { ...message, content: [{ type: 'text', text: `${headOf(text, end)}…` }] }
+  const blocks = content.filter(block => (block?.type === 'text' || block?.type === 'reasoning') && asideBlockText(block).trim() !== '')
+  if (blocks.length === 0 || maxTokens <= 13) return undefined
+  const overhead = 8 + blocks.length * 4
+  const total = blocks.reduce((sum, block) => sum + estimateTokens(asideBlockText(block)), 0)
+  let scale = Math.min(1, Math.max(0, maxTokens - overhead) / Math.max(1, total))
+  for (let attempt = 0; attempt < 40 && scale > 0; attempt += 1) {
+    const clipped = blocks.map(block => {
+      const raw = asideBlockText(block)
+      return clipBlockText(block, Math.max(1, Math.floor(raw.length * scale)))
+    })
+    const candidate = { ...message, content: clipped }
     if (asideMessageTokens(candidate) <= maxTokens) return candidate
-    end = Math.floor(end * 0.9)
+    scale *= 0.9
   }
   return undefined
+}
+function fitLatestPair(messages, budget) {
+  if (budget <= 0) return []
+  const userIndex = messages.findLastIndex(message => message?.role === 'user')
+  const user = userIndex === -1 ? undefined : messages[userIndex]
+  const reply = (userIndex === -1 ? messages : messages.slice(userIndex + 1))
+    .findLast(message => message?.role === 'assistant' && visibleTextOf(message) !== '')
+  const out = []
+  let used = 0
+  const replyTokens = reply === undefined ? 0 : asideMessageTokens(reply)
+  const replyReserve = reply === undefined ? 0 : Math.min(replyTokens, Math.max(1, Math.floor(budget / 2)))
+  const userBudget = Math.max(1, budget - replyReserve)
+  if (user !== undefined) {
+    const keptUser = asideMessageTokens(user) <= userBudget ? user : clipAsideMessage(user, userBudget)
+    if (keptUser !== undefined) { out.push(keptUser); used += asideMessageTokens(keptUser) }
+  }
+  if (reply !== undefined && budget - used > 0) {
+    const left = budget - used
+    const keptReply = replyTokens <= left ? reply : clipAsideMessage(reply, left)
+    if (keptReply !== undefined) out.push(keptReply)
+  }
+  return out
+}
+const asideHasToolHistory = (value) => {
+  if (value === undefined || value === null) return false
+  if (Array.isArray(value)) return value.length > 0
+  if (typeof value === 'object') {
+    const keys = Object.keys(value)
+    if (keys.length === 0) return false
+    return !keys.every(key => Array.isArray(value[key])) || keys.some(key => value[key].length > 0)
+  }
+  return true
+}
+function asideGroups(list) {
+  const groups = []
+  for (const message of list ?? []) {
+    if (message?.role === 'user' || groups.length === 0) groups.push([message])
+    else groups.at(-1).push(message)
+  }
+  return groups
+}
+function takeNewestGroups(list, budget) {
+  const groups = asideGroups(list)
+  let start = groups.length
+  let used = 0
+  for (let index = groups.length - 1; index >= 0; index -= 1) {
+    const tokens = asideTokensOf(groups[index])
+    if (used + tokens > budget) break
+    used += tokens
+    start = index
+  }
+  return { kept: start < groups.length ? groups.slice(start).flat() : [], used }
 }
 // The side prompt forbids tools, so when their schemas are dropped raw tool blocks
 // must become text: some providers reject tool_use/tool_result without a schema.
 // Adjacent same-role plain text merges and assistant source is preserved.
 function plainAsideMessages(messages) {
   const out = []
-  const push = (role, text, source) => {
-    const clean = String(text ?? '').trim()
-    if (clean === '') return
+  const appendBlocks = (prevContent, blocks) => {
+    const next = Array.isArray(prevContent) ? [...prevContent] : []
+    for (const block of blocks) {
+      const last = next.at(-1)
+      if (block?.type === 'text' && last?.type === 'text') {
+        next[next.length - 1] = { ...last, text: `${String(last.text ?? '')}\n\n${String(block.text ?? '')}` }
+      } else next.push(block)
+    }
+    return next
+  }
+  const push = (role, blocks, source) => {
+    const clean = (blocks ?? []).filter(block => {
+      if (block?.type === 'text') return String(block.text ?? '').trim() !== ''
+      if (block?.type === 'reasoning') return asideBlockText(block).trim() !== ''
+      return block !== undefined && block !== null
+    })
+    if (clean.length === 0) return
     const prev = out.at(-1)
     if (prev !== undefined && prev.role === role) {
-      out[out.length - 1] = { ...prev, content: [{ type: 'text', text: `${textOf(prev.content)}\n\n${clean}` }] }
-    } else out.push({ role, content: [{ type: 'text', text: clean }], ...(source === undefined ? {} : { source }) })
+      out[out.length - 1] = {
+        ...prev,
+        content: appendBlocks(prev.content, clean),
+        ...(prev.source === undefined && source !== undefined ? { source } : {}),
+      }
+    } else out.push({ role, content: clean, ...(source === undefined ? {} : { source }) })
   }
   for (const message of messages ?? []) {
-    const role = message?.role === 'assistant' ? 'assistant' : message?.role === 'system' ? 'system' : 'user'
-    if (message?.role === 'tool') {
-      const body = textOf(message.content).trim()
-      push('user', `[tool result${message.toolCallId ? ` (${message.toolCallId})` : ''}]${body === '' ? '' : `: ${body}`}`)
+    const role = message?.role === 'assistant' ? 'assistant' : message?.role === 'system' ? 'system' : message?.role === 'developer' ? 'developer' : 'user'
+    if (message?.role === 'tool' || message?.role === 'tool-result') {
+      const body = (typeof message?.content === 'string' ? message.content : textOf(message.content)).trim()
+      push('user', [{ type: 'text', text: `[tool result${message.toolCallId ? ` (${message.toolCallId})` : ''}]${body === '' ? '' : `: ${body}`}` }])
       continue
     }
     const content = typeof message?.content === 'string' ? [{ type: 'text', text: message.content }] : (Array.isArray(message?.content) ? message.content : [])
-    const pieces = []
+    const blocks = []
     for (const block of content) {
       if (block?.type === 'text') {
-        if (String(block.text ?? '').trim() !== '') pieces.push(String(block.text))
+        if (String(block.text ?? '').trim() !== '') blocks.push({ ...block, text: String(block.text) })
+      } else if (block?.type === 'reasoning') {
+        if (asideBlockText(block).trim() !== '') blocks.push({ ...block })
       } else if (block?.type === 'tool-call' || block?.type === 'tool_use') {
         const args = block.arguments ?? block.input
-        const argText = typeof args === 'string' ? args : JSON.stringify(args ?? '')
-        pieces.push(`[tool call: ${block.name ?? 'tool'}${argText && argText !== '{}' ? `(${argText})` : ''}]`)
+        const argText = typeof args === 'string' ? args : safeJson(args)
+        blocks.push({ type: 'text', text: `[tool call: ${block.name ?? 'tool'}${argText && argText !== '{}' ? `(${argText})` : ''}]` })
       } else if (block?.type === 'tool-result' || block?.type === 'tool_result') {
         const id = block.toolCallId ?? block.tool_use_id
-        const body = textOf(block.content ?? []).trim()
-        pieces.push(`[tool result${id ? ` (${id})` : ''}]${body === '' ? '' : `: ${body}`}`)
+        const raw = block.content
+        const body = (typeof raw === 'string' ? raw : textOf(raw ?? [])).trim()
+        blocks.push({ type: 'text', text: `[tool result${id ? ` (${id})` : ''}]${body === '' ? '' : `: ${body}`}` })
+      } else if (block?.type === 'image') {
+        blocks.push(block)
       }
     }
-    push(role, pieces.join('\n'), message?.source)
+    push(role, blocks, message?.source)
   }
   return out
 }
@@ -281,12 +396,14 @@ function plainAsideMessages(messages) {
 // text), and lowers output only when the window cannot hold the configured one.
 export function fitAsideContext(messages, { window, reserve, inputCeiling, maxTokens, extra = [], prompt = '', tools = [], toolHistory } = {}) {
   const all = [...(messages ?? []), ...(extra ?? [])]
-  if (!Number.isInteger(window) || window <= 0) return { messages: all, maxTokens, dropTools: false }
+  if (!Number.isInteger(window) || window <= 0) return { messages: all, maxTokens, dropTools: false, trimmed: false }
   const configured = Number.isInteger(maxTokens) && maxTokens > 0 ? maxTokens : undefined
   const reserveCap = Number.isInteger(reserve) && reserve > 0 ? reserve : undefined
   const ceiling = Number.isInteger(inputCeiling) && inputCeiling > 0 ? inputCeiling : undefined
-  const promptTokens = estimateTokens(prompt) + 8
+  const promptTokens = estimateTokens(prompt) + 12
   const schemaTokens = (tools?.length ?? 0) > 0 ? estimateTokens(JSON.stringify(tools)) : 0
+  const hasToolHistory = asideHasToolHistory(toolHistory)
+  const historyTokens = hasToolHistory ? estimateTokens(safeJson(toolHistory)) : 0
   const budgetFor = (held, inputFloor) => {
     let usable = window - held
     if (inputFloor && usable < Math.floor(window * 0.5)) usable = Math.floor(window * 0.5)
@@ -294,16 +411,21 @@ export function fitAsideContext(messages, { window, reserve, inputCeiling, maxTo
     return Math.max(0, Math.floor(usable * ASIDE_INPUT_SHARE))
   }
   const held = configured ?? reserveCap ?? Math.min(32_768, Math.floor(window * 0.1))
-  if (asideTokensOf(all) + promptTokens + schemaTokens <= budgetFor(held, false)) {
-    return { messages: all, maxTokens: configured, dropTools: false }
+  if (asideTokensOf(all) + promptTokens + schemaTokens + historyTokens <= budgetFor(held, false)) {
+    return { messages: all, maxTokens: configured, dropTools: false, trimmed: false }
   }
   // Trimming: when the configured output would squeeze input below half the
   // window, reserve that half for the conversation and fit output to what is left.
   const available = Math.max(0, budgetFor(held, true) - promptTokens)
-  let headEnd = 0
-  while (headEnd < all.length && (all[headEnd]?.role === 'system' || all[headEnd]?.role === 'developer')) headEnd += 1
-  const fixed = all.slice(0, headEnd)
-  const body = all.slice(headEnd)
+  const mainMessages = messages ?? []
+  const extraMessages = extra ?? []
+  const fixed = []
+  let bodyStart = 0
+  while (bodyStart < mainMessages.length && (mainMessages[bodyStart]?.role === 'system' || mainMessages[bodyStart]?.role === 'developer')) {
+    fixed.push(mainMessages[bodyStart])
+    bodyStart += 1
+  }
+  const body = mainMessages.slice(bodyStart)
   let fixedTokens = asideTokensOf(fixed)
   if (fixedTokens > available) {
     const share = Math.max(1, Math.floor(available / Math.max(1, fixed.length)))
@@ -311,54 +433,40 @@ export function fitAsideContext(messages, { window, reserve, inputCeiling, maxTo
     fixedTokens = asideTokensOf(fixed)
   }
   const bodyBudget = Math.max(0, available - fixedTokens - 64)
-  const groups = []
-  for (const message of body) {
-    if (message?.role === 'user' || groups.length === 0) groups.push([message])
-    else groups.at(-1).push(message)
-  }
-  let start = groups.length
+  const bothSides = body.length > 0 && extraMessages.length > 0 && bodyBudget > 1
+  const mainBudget = bothSides ? bodyBudget - Math.max(1, Math.min(bodyBudget - 1, Math.floor(bodyBudget * 0.25))) : bodyBudget
+  let kept = []
   let used = 0
-  for (let index = groups.length - 1; index >= 0; index -= 1) {
-    const tokens = asideTokensOf(groups[index])
-    if (used + tokens > bodyBudget) break
-    used += tokens
-    start = index
-  }
-  let kept = start < groups.length ? groups.slice(start).flat() : []
-  if (kept.length === 0 && body.length > 0 && bodyBudget > 0) {
-    // Even the newest turn is too large: keep its user message and newest
-    // text-only reply (clipped) so the side chat is not left without context.
-    const userIndex = body.findLastIndex(message => message?.role === 'user')
-    const user = userIndex === -1 ? undefined : body[userIndex]
-    const reply = userIndex === -1 ? undefined : body.slice(userIndex + 1)
-      .findLast(message => message?.role === 'assistant' && Array.isArray(message.content) && message.content.every(block => block?.type === 'text'))
-    const replyTokens = reply === undefined ? 0 : asideMessageTokens(reply)
-    const share = reply !== undefined && replyTokens <= Math.floor(bodyBudget * 0.4) ? replyTokens : 0
-    const userBudget = Math.max(1, bodyBudget - share)
-    const keptUser = user === undefined ? undefined : (asideMessageTokens(user) <= userBudget ? user : clipAsideMessage(user, userBudget))
-    if (keptUser !== undefined) {
-      kept.push(keptUser)
-      if (share > 0) {
-        const left = bodyBudget - asideTokensOf(kept)
-        const keptReply = replyTokens <= left ? reply : clipAsideMessage(reply, left)
-        if (keptReply !== undefined) kept.push(keptReply)
-      }
+  if (body.length > 0 && mainBudget > 0) {
+    const mainFit = takeNewestGroups(body, mainBudget)
+    kept = mainFit.kept
+    used = mainFit.used
+    if (kept.length === 0) {
+      kept = fitLatestPair(body, mainBudget)
+      used = asideTokensOf(kept)
     }
   }
-  const dropped = body.length - kept.length
+  let keptExtra = []
+  const extraBudget = Math.max(0, bodyBudget - used)
+  if (extraMessages.length > 0 && extraBudget > 0) {
+    const extraFit = takeNewestGroups(extraMessages, extraBudget)
+    keptExtra = extraFit.kept
+    if (keptExtra.length === 0) keptExtra = fitLatestPair(extraMessages, extraBudget)
+  }
+  const dropped = (body.length - kept.length) + (extraMessages.length - keptExtra.length)
   const note = dropped > 0 ? [{ role: 'user', content: [{ type: 'text', text: `[Earlier conversation omitted to fit the context window: ${dropped} message(s) not shown.]` }] }] : []
-  const dropTools = schemaTokens > 0 || toolHistory !== undefined
-  const fitted = [...fixed, ...note, ...kept]
+  const dropTools = schemaTokens > 0 || hasToolHistory
+  const fitted = [...fixed, ...note, ...kept, ...keptExtra]
   const finalMessages = dropTools ? plainAsideMessages(fitted) : fitted
   const inputTokens = asideTokensOf(finalMessages) + promptTokens
   const basis = configured ?? reserveCap
   let output = configured
   if (basis !== undefined && inputTokens + basis > window) {
     const room = Math.max(0, window - inputTokens)
-    const cap = Math.floor(room - Math.min(32_768, room / 4))
-    output = Math.max(Math.min(ASIDE_MIN_OUTPUT, basis), Math.min(basis, cap))
+    const cap = Math.max(0, Math.floor(room - Math.min(32_768, room / 4)))
+    output = Math.max(1, Math.min(ASIDE_MIN_OUTPUT, basis, Math.max(1, room)), Math.min(basis, cap))
   }
-  return { messages: finalMessages, maxTokens: output, dropTools }
+  return { messages: finalMessages, maxTokens: output, dropTools, trimmed: true }
 }
 
 // The same route as the conversation, including temperature, stop, and the output
@@ -416,12 +524,13 @@ export async function callAside(ctx, rt, snapshot, { extra = [], question, promp
     ...route,
     ...(fitted.maxTokens !== undefined ? { maxTokens: fitted.maxTokens } : {}),
     messages,
-    ...(fitted.dropTools ? {} : { toolHistory: snapshot.toolHistory }),
+    ...(fitted.dropTools || !asideHasToolHistory(snapshot.toolHistory) ? {} : { toolHistory: snapshot.toolHistory }),
     ...(tools ? { tools: [...tools] } : {}),
     sessionId: snapshot.sessionId,
     purpose: 'aside',
     signal,
   }
+  if (!fitted.dropTools && !fitted.trimmed) markPrefixReusableCompaction(callOptions)
   const assembler = await (rt?.assembleLlm ? rt.assembleLlm(callOptions) : assembleLlmStream(ctx, callOptions, { backoff: rt?.config?.llmRetryBackoff }))
   const finish = assembler.finish
   if (finish.kind === 'error' || finish.kind === 'aborted') {

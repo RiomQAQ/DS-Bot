@@ -4,6 +4,7 @@ import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
+import { fitAsideContext } from '../src/host/btw.js'
 import { SIDE_MARKER } from '../src/host/side.js'
 import { estimateTokens, textOf } from '../src/host/text.js'
 import { fakeContext } from './fake-ctx.js'
@@ -21,6 +22,7 @@ const promptOf = request => request.messages.at(-1).content.find(block => block.
 
 // The same CJK-aware price the host uses to fit a side chat into its route window.
 function requestTokensOf(options) {
+  const safeJson = value => { try { return JSON.stringify(value) ?? '' } catch { return '' } }
   let tokens = 0
   for (const message of options.messages ?? []) {
     const content = message?.content
@@ -28,14 +30,31 @@ function requestTokensOf(options) {
     else if (Array.isArray(content)) {
       tokens += 8
       for (const block of content) {
-        if (block?.type === 'text' || block?.type === 'reasoning') tokens += estimateTokens(String(block.text ?? '')) + 4
-        else if (block?.type === 'tool-call') tokens += estimateTokens(String(block.name ?? '') + String(block.arguments ?? '')) + 4
-        else tokens += estimateTokens(JSON.stringify(block) ?? '') + 4
+        if (block?.type === 'text' || block?.type === 'reasoning') tokens += estimateTokens(typeof block.text === 'string' && block.text !== '' ? block.text : typeof block.thinking === 'string' ? block.thinking : '') + 4
+        else if (block?.type === 'tool-call' || block?.type === 'tool_use') {
+          const rawArgs = block.arguments ?? block.input
+          const args = typeof rawArgs === 'string' ? rawArgs : rawArgs === undefined ? '' : safeJson(rawArgs)
+          tokens += estimateTokens(String(block.name ?? '') + args) + 4
+        } else if (block?.type === 'tool-result' || block?.type === 'tool_result') {
+          const inner = typeof block.content === 'string' ? block.content : textOf(block.content)
+          tokens += estimateTokens(inner) + 4
+          if (Array.isArray(block.content)) for (const sub of block.content) if (sub?.type === 'image') tokens += 1600
+        } else tokens += block?.type === 'image' ? 1600 : estimateTokens(safeJson(block)) + 4
       }
-    }
+    } else tokens += 8
   }
-  if (options.tools !== undefined) tokens += estimateTokens(JSON.stringify(options.tools))
-  if (options.toolHistory !== undefined) tokens += estimateTokens(JSON.stringify(options.toolHistory))
+  if (options.tools !== undefined && options.tools.length > 0) tokens += estimateTokens(JSON.stringify(options.tools))
+  const hasToolHistory = value => {
+    if (value === undefined || value === null) return false
+    if (Array.isArray(value)) return value.length > 0
+    if (typeof value === 'object') {
+      const keys = Object.keys(value)
+      if (keys.length === 0) return false
+      return !keys.every(key => Array.isArray(value[key])) || keys.some(key => value[key].length > 0)
+    }
+    return true
+  }
+  if (hasToolHistory(options.toolHistory)) tokens += estimateTokens(JSON.stringify(options.toolHistory))
   return tokens
 }
 
@@ -825,3 +844,263 @@ test('a side question retries transient TRANSPORT failures and stops immediately
   assert.equal(entry.answer, 'Clean answer.')
 })
 
+test('a large latest reply with reasoning blocks is clipped into the side context instead of dropped', () => {
+  const big = 'x'.repeat(6000)
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'SYSTEM-PROMPT' }] },
+    { role: 'user', content: [{ type: 'text', text: 'LATEST-USER ' + big }] },
+    { role: 'assistant', content: [{ type: 'reasoning', thinking: 'thinking ' + big }, { type: 'text', text: 'LATEST-REPLY ' + big }] },
+  ]
+  const fitted = fitAsideContext(messages, { window: 3000, maxTokens: 1000, prompt: 'q' })
+  const text = fitted.messages.map(message => typeof message.content === 'string' ? message.content : message.content.filter(block => block.type === 'text' || block.type === 'reasoning').map(block => block.text ?? block.thinking ?? '').join('\n')).join('\n')
+  assert.ok(text.includes('LATEST-USER'), 'latest user must survive')
+  assert.ok(text.includes('LATEST-REPLY'), 'large reasoning reply must be clipped, not dropped')
+  assert.ok(fitted.messages.some(message => message.role === 'assistant'), 'assistant reply must remain')
+})
+
+test('pure reasoning replies are preserved without being promoted to visible text', () => {
+  const bigUser = 'u'.repeat(12000)
+  const ce1 = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: bigUser }] },
+    { role: 'assistant', content: [{ type: 'reasoning', thinking: 'ONLY-REASONING-ANSWER' }] },
+  ], { window: 4000, maxTokens: 1000, tools: [{ name: 'read' }], prompt: 'q' })
+  assert.equal(ce1.dropTools, true)
+  assert.ok(ce1.messages.some(message => message.role === 'assistant' && JSON.stringify(message.content).includes('ONLY-REASONING-ANSWER')))
+
+  const ce12 = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: 'q1' }] },
+    { role: 'assistant', content: [{ type: 'reasoning', thinking: 'ONLY-THOUGHT-2' }] },
+  ], { window: 500, maxTokens: 200, tools: [{ name: 'read' }], toolHistory: [{ name: 'read', args: 'x'.repeat(3000) }], prompt: 'q' })
+  assert.equal(ce12.dropTools, true)
+  assert.ok(ce12.messages.some(message => message.role === 'assistant' && JSON.stringify(message.content).includes('ONLY-THOUGHT-2')))
+
+  const big = 't'.repeat(8000)
+  const ce2 = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: big }] },
+    { role: 'assistant', content: [{ type: 'reasoning', thinking: 'HIDDEN-THOUGHT ' + big }] },
+  ], { window: 3000, maxTokens: 1000, tools: [{ name: 'read' }], prompt: 'q' })
+  const asst = ce2.messages.find(message => message.role === 'assistant')
+  assert.ok(asst)
+  assert.ok(asst.content.every(block => block.type === 'reasoning'))
+  assert.equal(textOf(asst.content).includes('HIDDEN-THOUGHT'), false)
+})
+
+test('a large toolHistory counts toward the fast path and empty toolHistory does not drop tools', () => {
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'SYSTEM' }] },
+    { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'hi' }] },
+  ]
+  const tools = [{ name: 'read', description: 'read a file' }]
+  const fitted = fitAsideContext(messages, { window: 1000, maxTokens: 200, tools, toolHistory: [{ name: 'read', args: 'x'.repeat(4000) }], prompt: 'q' })
+  assert.equal(fitted.dropTools, true)
+  const bigMessages = [
+    { role: 'system', content: [{ type: 'text', text: 'SYSTEM' }] },
+    { role: 'user', content: [{ type: 'text', text: 'hello ' + 'z'.repeat(4000) }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'hi' }] },
+  ]
+  const empty = fitAsideContext(bigMessages, { window: 1000, maxTokens: 200, tools: [], toolHistory: [], prompt: 'q' })
+  assert.equal(empty.dropTools, false)
+  const emptyObject = fitAsideContext(bigMessages, { window: 1000, maxTokens: 200, tools: [], toolHistory: {}, prompt: 'q' })
+  assert.equal(emptyObject.dropTools, false)
+  const emptyTools = fitAsideContext(messages, { window: 500, maxTokens: 200, tools: [], toolHistory: [{ name: 'read', args: 'x'.repeat(3000) }], prompt: 'q' })
+  assert.equal(emptyTools.dropTools, true)
+})
+
+test('tool-call input objects, tool-result images, and circular arguments are priced safely', () => {
+  const input = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'assistant', content: [{ type: 'tool-call', id: 'c1', name: 'write', input: { content: 'k'.repeat(4000) } }] },
+    { role: 'user', content: [{ type: 'text', text: 'ok' }] },
+  ], { window: 1000, maxTokens: 200, tools: [{ name: 'write' }], prompt: 'q' })
+  assert.equal(input.dropTools, true)
+
+  const image = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'assistant', content: [{ type: 'tool-result', toolCallId: 'c1', content: [{ type: 'image', mediaType: 'image/png', data: 'AAAA' }] }] },
+    { role: 'user', content: [{ type: 'text', text: 'describe' }] },
+  ], { window: 1000, maxTokens: 200, tools: [{ name: 'read_image' }], prompt: 'q' })
+  assert.equal(image.dropTools, true)
+
+  const circ = {}
+  circ.self = circ
+  assert.doesNotThrow(() => fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'assistant', content: [{ type: 'tool-call', id: 'c1', name: 'read', arguments: circ }] },
+  ], { window: 500, maxTokens: 200, tools: [{ name: 'read' }], prompt: 'q' }))
+})
+
+test('main conversation and earlier side-chat pairs both keep guaranteed budget', () => {
+  const big = 'm'.repeat(6000)
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'SYSTEM' }] },
+    { role: 'user', content: [{ type: 'text', text: 'MAIN-USER ' + big }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'MAIN-REPLY ' + big }] },
+  ]
+  const extra = [
+    { role: 'user', content: [{ type: 'text', text: 'EXTRA-QUESTION' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'EXTRA-ANSWER' }] },
+  ]
+  const fitted = fitAsideContext(messages, { window: 3000, maxTokens: 1000, extra, prompt: 'q' })
+  const text = fitted.messages.map(message => typeof message.content === 'string' ? message.content : message.content.filter(block => block.type === 'text').map(block => block.text ?? '').join('\n')).join('\n')
+  assert.ok(text.includes('MAIN-USER') && text.includes('MAIN-REPLY'), 'latest main turn must not be crowded out by extra')
+  assert.ok(text.includes('EXTRA-QUESTION') && text.includes('EXTRA-ANSWER'), 'latest extra pair must not be starved by the main turn')
+})
+
+test('the minimum output floor never exceeds the remaining context window room', () => {
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'SYSTEM' }] },
+    { role: 'user', content: [{ type: 'text', text: 'hello ' + 'z'.repeat(3000) }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'reply ' + 'y'.repeat(3000) }] },
+  ]
+  const fitted = fitAsideContext(messages, { window: 500, maxTokens: 1000, prompt: 'q' })
+  const inputTokens = requestTokensOf({ messages: fitted.messages }) + estimateTokens('q') + 12
+  assert.ok(fitted.maxTokens > 0)
+  assert.ok(inputTokens + fitted.maxTokens <= 500, 'output must fit remaining room')
+
+  const tiny = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+  ], { window: 100, maxTokens: 1000, prompt: 'q'.repeat(600) })
+  assert.ok(tiny.maxTokens >= 1, 'maxTokens must stay legal even when room is zero')
+
+  const ceiling = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: 'x'.repeat(10000) }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'y'.repeat(10000) }] },
+  ], { window: 10000, inputCeiling: 1200, maxTokens: 8000, prompt: 'q' })
+  const ceilingInput = requestTokensOf({ messages: ceiling.messages }) + estimateTokens('q') + 12
+  assert.ok(ceilingInput <= 1200, 'input must respect inputCeiling')
+  assert.equal(ceiling.maxTokens, 8000, 'inputCeiling must not crush the output budget')
+  assert.ok(ceilingInput + ceiling.maxTokens <= 10000, 'output must fit the declared window')
+})
+
+test('plain tool projection keeps developer role, string tool contents, and merged source', () => {
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'SYSTEM' }] },
+    { role: 'developer', content: [{ type: 'text', text: 'DEVELOPER-RULES' }] },
+    { role: 'user', content: [{ type: 'text', text: 'QUESTION' }] },
+    { role: 'tool', toolCallId: 'c1', content: 'STRING-TOOL-BODY' },
+    { role: 'assistant', content: [{ type: 'tool-result', toolCallId: 'c2', content: 'STRING-RESULT-BODY' }, { type: 'text', text: 'ANSWER' }] },
+  ]
+  const fitted = fitAsideContext(messages, { window: 500, maxTokens: 250, tools: [{ name: 'read' }], toolHistory: [{ name: 'read', args: 'x'.repeat(800) }], prompt: 'q' })
+  assert.equal(fitted.dropTools, true)
+  assert.ok(fitted.messages.some(message => message.role === 'developer' && textOf(message.content).includes('DEVELOPER-RULES')))
+  const text = fitted.messages.map(message => textOf(message.content)).join('\n')
+  assert.ok(text.includes('STRING-TOOL-BODY'))
+  assert.ok(text.includes('STRING-RESULT-BODY'))
+
+  const midDev = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: 'u1' }] },
+    { role: 'developer', content: 'MID-DEV-STRING' },
+    { role: 'assistant', content: [{ type: 'text', text: 'a1' }] },
+  ], { window: 500, maxTokens: 200, tools: [{ name: 'read' }], toolHistory: [{ name: 'read', args: 'x'.repeat(3000) }], prompt: 'q' })
+  assert.ok(midDev.messages.some(message => message.role === 'developer' && textOf(message.content).includes('MID-DEV-STRING')))
+
+  const merged = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: 'u1' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'main-no-source' }] },
+  ], {
+    window: 1000,
+    maxTokens: 200,
+    tools: [{ name: 'read' }],
+    toolHistory: [{ name: 'read', args: 'x'.repeat(4000) }],
+    extra: [{ role: 'assistant', content: [{ type: 'text', text: 'extra-with-source' }], source: { kind: 'model', provider: 'deepseek', model: 'm' } }],
+    prompt: 'q',
+  })
+  const asst = merged.messages.find(message => message.role === 'assistant')
+  assert.equal(asst?.source?.provider, 'deepseek')
+})
+
+test('an empty tool history is omitted from the side request', async (t) => {
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'You are a helpful assistant.' }] },
+    user('Look at the file'),
+    assistant({ type: 'text', text: 'Reading it.' }),
+  ]
+  const modelInfo = { reasoning: { efforts: [] }, context: { contextWindow: 1_048_576 }, defaultMaxTokens: 256_400 }
+  const env = await setup({ messages, modelInfo, window: 1_048_576 })
+  env.session.history = []
+  t.after(() => env.stop())
+  const asked = await env.call('side-ask', { sessionId: 's-now', text: 'what changed?' })
+  const entry = chatOf(env.rt, asked.value.chatId).entries[0]
+  await env.rt.sideJoin(entry.id)
+  assert.equal(entry.status, 'done', entry.error)
+  assert.equal(env.requests[0].toolHistory, undefined)
+})
+
+test('an empty tool schema list still drops a large tool history on the side path', async (t) => {
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'You are a helpful assistant.' }] },
+    user('Look at the file'),
+    assistant({ type: 'text', text: 'Reading it.' }),
+  ]
+  const modelInfo = { reasoning: { efforts: [] }, context: { contextWindow: 600 }, defaultMaxTokens: 256_400 }
+  const env = await setup({ messages, modelInfo, window: 600 })
+  env.session.history = [{ name: 'read', args: 'x'.repeat(3000) }]
+  env.header.tools = []
+  t.after(() => env.stop())
+  const asked = await env.call('side-ask', { sessionId: 's-now', text: 'what changed?' })
+  const entry = chatOf(env.rt, asked.value.chatId).entries[0]
+  await env.rt.sideJoin(entry.id)
+  assert.equal(entry.status, 'done', entry.error)
+  assert.equal(env.requests[0].toolHistory, undefined)
+  assert.equal(env.requests[0].tools, undefined)
+  assert.ok(requestTokensOf(env.requests[0]) + env.requests[0].maxTokens <= 600)
+})
+
+test('clipped reasoning drops stale signatures and empty text falls back to thinking', () => {
+  const signed = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: 't'.repeat(8000) }] },
+    { role: 'assistant', content: [{ type: 'reasoning', thinking: 'THINK-' + 't'.repeat(8000), signature: 'SIG_ORIGINAL_BYTES', thinkingSignature: 'TSIG_ORIG', encrypted_content: 'ENC_ORIG' }] },
+  ], { window: 3000, maxTokens: 1000, tools: [{ name: 'read' }], prompt: 'q' })
+  const signedBlock = signed.messages.find(message => message.role === 'assistant')?.content?.[0]
+  assert.ok(signedBlock?.thinking?.length < ('THINK-' + 't'.repeat(8000)).length)
+  assert.equal('signature' in signedBlock, false)
+  assert.equal('thinkingSignature' in signedBlock, false)
+  assert.equal('encrypted_content' in signedBlock, false)
+
+  const unclipped = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: 'u'.repeat(8000) }] },
+    { role: 'assistant', content: [{ type: 'reasoning', text: '', thinking: 'REAL-THINKING-ANSWER' }] },
+  ], { window: 3000, maxTokens: 1000, tools: [{ name: 'read' }], prompt: 'q' })
+  assert.ok(unclipped.messages.some(message => message.role === 'assistant' && JSON.stringify(message.content).includes('REAL-THINKING-ANSWER')))
+
+  const clipped = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: 'u'.repeat(8000) }] },
+    { role: 'assistant', content: [{ type: 'reasoning', text: '', thinking: 'CLIP-ME ' + 't'.repeat(8000) }] },
+  ], { window: 3000, maxTokens: 1000, tools: [{ name: 'read' }], prompt: 'q' })
+  const clippedBlock = clipped.messages.find(message => message.role === 'assistant')?.content?.[0]
+  assert.ok(typeof clippedBlock?.thinking === 'string' && clippedBlock.thinking.length > 0)
+})
+
+test('plain projection drops unknown server tool blocks when tool schemas are removed', () => {
+  const res = fitAsideContext([
+    { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+    { role: 'user', content: [{ type: 'text', text: 'q' }] },
+    { role: 'assistant', content: [
+      { type: 'server_tool_use', id: 's1', name: 'web_search', input: { query: 'x' } },
+      { type: 'web_search_tool_result', tool_use_id: 's1', content: [] },
+      { type: 'mcp_tool_use', id: 'm1', name: 'mcp', input: {} },
+      { type: 'text', text: 'done' },
+    ] },
+  ], { window: 4000, maxTokens: 200, tools: [{ name: 'read' }], toolHistory: [{ name: 'read', args: 'x'.repeat(20000) }], prompt: 'q' })
+  assert.equal(res.dropTools, true)
+  const types = res.messages.flatMap(message => Array.isArray(message.content) ? message.content.map(block => block.type) : [])
+  for (const bad of ['server_tool_use', 'web_search_tool_result', 'mcp_tool_use']) assert.equal(types.includes(bad), false)
+  assert.ok(res.messages.some(message => message.role === 'assistant' && textOf(message.content).includes('done')))
+})
+
+test('side token simulator ignores empty toolHistory updates', () => {
+  assert.equal(requestTokensOf({ messages: [], toolHistory: {} }), 0)
+  assert.equal(requestTokensOf({ messages: [], toolHistory: { a: [], b: [] } }), 0)
+  assert.ok(requestTokensOf({ messages: [], toolHistory: { a: ['x'] } }) > 0)
+})

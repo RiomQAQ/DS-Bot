@@ -335,12 +335,12 @@ export function install(rt, { env = process.env, request = appChatGPTRequest, ip
     let cacheSessionId
     if (options.purpose === 'session-title') {
       cacheSessionId = stableCacheKey('title', options.sessionId)
-    } else if (options.purpose === 'aside' || (['compaction', 'handoff'].includes(options.purpose) && isPrefixReusableCompaction(options))) {
+    } else if (['aside', 'compaction', 'handoff'].includes(options.purpose) && isPrefixReusableCompaction(options)) {
       // A compaction checkpoint or handoff note written on the conversation's exact
       // byte prefix shares the live session's cache key; every other checkpoint,
       // handoff retry, or steward decision stays inside the isolated compact namespace.
       cacheSessionId = stableCacheKey('session', affinity)
-    } else if (['compaction', 'handoff', 'steward'].includes(options.purpose)) {
+    } else if (['aside', 'compaction', 'handoff', 'steward'].includes(options.purpose)) {
       cacheSessionId = stableCacheKey('compact', options.sessionId)
     } else if (options.purpose !== undefined) {
       return next()

@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { LlmAdapter, LlmError, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { callAside } from '../src/host/btw.js'
 import { install as installChatGPT } from '../src/host/chatgpt.js'
 import { sessionComplete } from '../src/host/browser/session-model.js'
 import { install as installExtraFolders } from '../src/host/extra-folders.js'
@@ -74,7 +75,12 @@ test('cache affinity isolates titles, inherits aside only for explicit prefix-pr
 
   rewritten.length = 0
   invoke({ sessionId: 'aside', purpose: 'aside' })
-  assert.equal(rewritten[0].sessionId, stableCacheKey('session', 'parent'), '/btw inherits the parent cache affinity root')
+  assert.equal(rewritten[0].sessionId, stableCacheKey('compact', 'aside'), 'unmarked aside is isolated in the compact namespace')
+  assert.equal(rt.originalSessionId(rewritten[0]), 'aside')
+
+  rewritten.length = 0
+  invoke(markPrefixReusableCompaction({ sessionId: 'aside', purpose: 'aside' }))
+  assert.equal(rewritten[0].sessionId, stableCacheKey('session', 'parent'), 'prefix-preserving aside inherits the parent cache affinity root')
   assert.equal(rt.originalSessionId(rewritten[0]), 'aside')
 
   rewritten.length = 0
@@ -365,9 +371,9 @@ test('/btw on a forked child inherits the clamped parent affinity key while usag
   })
 
   const messages = rt.tagUsage([{ role: 'user', content: [{ type: 'text', text: 'side question' }] }], { sessionId: childSessionId, kind: 'aside' })
-  for await (const chunk of ctx.llm.stream({
+  for await (const chunk of ctx.llm.stream(markPrefixReusableCompaction({
     provider: 'mock', model: 'default', sessionId: childSessionId, purpose: 'aside', messages,
-  })) void chunk
+  }))) void chunk
 
   assert.equal(delivered.length, 1)
   assert.equal(delivered[0].sessionId, stableCacheKey('session', parentAffinity), 'the provider sees the parent cache affinity root, clamped to a valid cache key')
@@ -381,6 +387,13 @@ test('/btw on a forked child inherits the clamped parent affinity key while usag
     messages: [{ role: 'user', content: [{ type: 'text', text: 'summarize' }] }],
   })) void chunk
   assert.equal(delivered[0].sessionId, stableCacheKey('compact', childSessionId), 'non-prefix compaction is isolated from the live child session')
+  assert.equal(rt.originalSessionId(delivered[0]), childSessionId)
+
+  delivered.length = 0
+  for await (const chunk of ctx.llm.stream({
+    provider: 'mock', model: 'default', sessionId: childSessionId, purpose: 'aside', messages,
+  })) void chunk
+  assert.equal(delivered[0].sessionId, stableCacheKey('compact', childSessionId), 'unmarked aside is isolated from the live child session')
   assert.equal(rt.originalSessionId(delivered[0]), childSessionId)
 
   const { DatabaseSync } = await import('node:sqlite')
@@ -1665,4 +1678,82 @@ test('calibratedRetainTokens ignores usage spans crossed or followed by real DSH
     fullTail,
     'post-usage compaction/prune must invalidate density calibration and keep the full budget',
   )
+})
+
+test('callAside reuses the parent affinity only for an unclipped prefix and isolates trimmed or tool-dropped requests', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'ds-bot-aside-cache-'))
+  const ctx = fakeContext()
+  const delivered = []
+  ctx.llm = {
+    ...ctx.llm,
+    listProviders: () => [{ id: 'mock', name: 'Mock' }],
+    listConfigurableProviders: () => [{ provider: 'mock', displayName: 'Mock', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'mock'], declared: true }],
+    imageRequestTarget: fakePiAiImageRequestTarget(['mock']),
+    listModels: async () => [],
+    resolveModelInfo: async () => ({}),
+    stream(options) {
+      const chain = [...(ctx.listeners.get('llm/stream') ?? [])]
+      const terminal = async function* () {
+        yield { type: 'usage', usage: { inputTokens: 7, outputTokens: 3 } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+      const run = index => index >= chain.length ? (delivered.push(options), terminal()) : chain[index](options, () => run(index + 1))
+      return run(0)
+    },
+  }
+  const childSessionId = 'child-sess-cache-5040'
+  const parentAffinity = 'parent-root-cache-5040'
+  const rt = {
+    ctx,
+    home,
+    config: {},
+    state: { bots: {}, rooms: {}, agents: {}, revision: 0 },
+    warn() {},
+    load: async () => {},
+    hasLoaded: () => true,
+    readOnly: () => true,
+    chatOf: id => id,
+    botOf: () => undefined,
+    sessionOfRoom: () => undefined,
+    cacheAffinityOf: id => id === childSessionId ? parentAffinity : undefined,
+    isLocalAgentRoute: () => false,
+    contextRuntime: { resolveWindow: async () => ({ window: 500, reserve: 200, inputCeiling: undefined, source: 'model' }) },
+  }
+  installChatGPT(rt, { env: {}, request: async () => ({ state: 'unsupported' }), ipc: { on() {}, off() {} } })
+  installUsage(rt)
+  t.after(async () => {
+    await ctx.dispose()
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 })
+  })
+
+  const big = 'z'.repeat(6000)
+  await callAside(ctx, rt, {
+    sessionId: childSessionId,
+    messages: [
+      { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+      { role: 'user', content: [{ type: 'text', text: 'old ' + big }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'old-a ' + big }] },
+      { role: 'user', content: [{ type: 'text', text: 'new' }] },
+    ],
+    header: { config: { provider: 'mock', model: 'default', maxTokens: 200 }, tools: [{ name: 'read' }] },
+    toolHistory: [{ name: 'read', args: 'x'.repeat(2000) }],
+  }, { extra: [], question: 'q', promptFor: () => 'prompt', kind: 'side' })
+  assert.equal(delivered.length, 1)
+  assert.equal(delivered[0].sessionId, stableCacheKey('compact', childSessionId), 'trimmed or tool-dropped aside must isolate its cache key')
+  assert.equal(rt.originalSessionId(delivered[0]), childSessionId)
+  assert.equal(delivered[0].tools, undefined)
+  assert.ok(JSON.stringify(delivered[0].messages).includes('Earlier conversation omitted'))
+
+  await callAside(ctx, rt, {
+    sessionId: childSessionId,
+    messages: [
+      { role: 'system', content: [{ type: 'text', text: 'SYS' }] },
+      { role: 'user', content: [{ type: 'text', text: 'small' }] },
+    ],
+    header: { config: { provider: 'mock', model: 'default', maxTokens: 200 }, tools: [] },
+    toolHistory: [],
+  }, { extra: [], question: 'q', promptFor: () => 'prompt', kind: 'side' })
+  assert.equal(delivered.length, 2)
+  assert.equal(delivered[1].sessionId, stableCacheKey('session', parentAffinity), 'unclipped prefix-preserving aside inherits the parent cache key')
+  assert.equal(rt.originalSessionId(delivered[1]), childSessionId)
 })
