@@ -3363,7 +3363,7 @@ export function install(rt) {
     if (owner === undefined) return undefined
     const waiter = roomWaiters.get(info.exchangeId)
     if (waiter === undefined) return undefined
-    if (!ownsRoomWaiter(waiter, sessionId, owner)
+    if ((waiter.sessionId !== sessionId && rt.roomOf(owner.roomId)?.sessions?.[owner.botId] !== sessionId)
       || waiter.botId !== owner.botId
       || waiter.roomId !== owner.roomId
       || waiter.roomId !== info.roomId) {

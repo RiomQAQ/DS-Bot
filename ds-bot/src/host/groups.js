@@ -13044,14 +13044,15 @@ export function install(rt) {
     finalizeLateTurnDelivery(info?.exchangeId)
     enterLate(room.id, sessionId)
     if (info?.exchangeId !== undefined) publishingRoomExchanges.add(info.exchangeId)
-    const publishingWorkId = activeWorkIdForSession(sessionId, info)
-    publishRoomWork(publishingWorkId)
+    let publishingWorkId
     let keepExplicit = false
     const externalInviteReply = externalInviteByExchange(info?.exchangeId) !== undefined
     const turnTrust = isSessionTurnTainted(sessionId, turn) ? 'external_untrusted' : undefined
     const trustExtra = turnTrust ? { trust: turnTrust } : {}
     const postTrustExtra = { callerSessionId: sessionId, trustResolved: true, ...trustExtra }
     try {
+      publishingWorkId = activeWorkIdForSession(sessionId, info)
+      publishRoomWork(publishingWorkId)
       // Held step narration publishes strictly BEFORE the final reply (#2731): the flush
       // is awaited here, so a ledger-gated step line is drawn (and relayed to IM/mobile)
       // before the answer exists, and a cold room enqueues the step's relay ahead of the
