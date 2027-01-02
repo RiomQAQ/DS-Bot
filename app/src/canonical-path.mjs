@@ -6,6 +6,7 @@ import { realpathSync } from 'node:fs'
 // short and long forms. Callers relaunch on the returned path; undefined means execPath
 // is already canonical (or cannot be resolved).
 export function canonicalExecPath(execPath, realpath = realpathSync.native) {
+  if (typeof execPath !== 'string' || execPath.trim() === '') return undefined
   try {
     const real = realpath(execPath)
     return real === execPath ? undefined : real
