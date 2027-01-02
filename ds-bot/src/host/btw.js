@@ -9,7 +9,7 @@ import { mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { replaceFile } from './files.js'
 import { assembleLlmStream } from './models.js'
-import { clip, textOf } from './text.js'
+import { clip, estimateTokens, headOf, textOf } from './text.js'
 
 export const RESTART_ERROR = 'DS Bot restarted before this answer finished.'
 export const TOOL_ERROR = 'The model called a tool again after being told not to, so this aside was not answered.'
@@ -205,6 +205,162 @@ function formatAsideTranscript(snapshotMessages, extra, prompt) {
   return sections.join('\n\n')
 }
 
+const ASIDE_INPUT_SHARE = 0.95
+const ASIDE_MIN_OUTPUT = 1_024
+const ASIDE_IMAGE_TOKENS = 1_600
+
+// Token price of one side-chat message, matching the host's context accounting.
+const asideMessageTokens = (message) => {
+  const content = message?.content
+  if (typeof content === 'string') return estimateTokens(content) + 8
+  if (!Array.isArray(content)) return 8
+  let tokens = 8
+  for (const block of content) {
+    if (block?.type === 'text' || block?.type === 'reasoning') tokens += estimateTokens(String(block.text ?? block.thinking ?? '')) + 4
+    else if (block?.type === 'tool-call') tokens += estimateTokens(String(block.name ?? '') + (typeof block.arguments === 'string' ? block.arguments : JSON.stringify(block.arguments ?? ''))) + 4
+    else tokens += block?.type === 'image' ? ASIDE_IMAGE_TOKENS : estimateTokens(JSON.stringify(block) ?? '') + 4
+  }
+  return tokens
+}
+const asideTokensOf = messages => (messages ?? []).reduce((sum, message) => sum + asideMessageTokens(message), 0)
+function clipAsideMessage(message, maxTokens) {
+  if (asideMessageTokens(message) <= maxTokens) return message
+  const content = typeof message?.content === 'string' ? [{ type: 'text', text: message.content }] : (Array.isArray(message?.content) ? message.content : [])
+  const text = content.filter(block => block?.type === 'text').map(block => String(block.text ?? '')).join('\n')
+  if (text === '' || maxTokens <= 13) return undefined
+  let end = Math.min(text.length, Math.max(1, Math.floor((maxTokens - 13) * text.length / Math.max(1, estimateTokens(text)))))
+  while (end > 0) {
+    const candidate = { ...message, content: [{ type: 'text', text: `${headOf(text, end)}…` }] }
+    if (asideMessageTokens(candidate) <= maxTokens) return candidate
+    end = Math.floor(end * 0.9)
+  }
+  return undefined
+}
+// The side prompt forbids tools, so when their schemas are dropped raw tool blocks
+// must become text: some providers reject tool_use/tool_result without a schema.
+// Adjacent same-role plain text merges and assistant source is preserved.
+function plainAsideMessages(messages) {
+  const out = []
+  const push = (role, text, source) => {
+    const clean = String(text ?? '').trim()
+    if (clean === '') return
+    const prev = out.at(-1)
+    if (prev !== undefined && prev.role === role) {
+      out[out.length - 1] = { ...prev, content: [{ type: 'text', text: `${textOf(prev.content)}\n\n${clean}` }] }
+    } else out.push({ role, content: [{ type: 'text', text: clean }], ...(source === undefined ? {} : { source }) })
+  }
+  for (const message of messages ?? []) {
+    const role = message?.role === 'assistant' ? 'assistant' : message?.role === 'system' ? 'system' : 'user'
+    if (message?.role === 'tool') {
+      const body = textOf(message.content).trim()
+      push('user', `[tool result${message.toolCallId ? ` (${message.toolCallId})` : ''}]${body === '' ? '' : `: ${body}`}`)
+      continue
+    }
+    const content = typeof message?.content === 'string' ? [{ type: 'text', text: message.content }] : (Array.isArray(message?.content) ? message.content : [])
+    const pieces = []
+    for (const block of content) {
+      if (block?.type === 'text') {
+        if (String(block.text ?? '').trim() !== '') pieces.push(String(block.text))
+      } else if (block?.type === 'tool-call' || block?.type === 'tool_use') {
+        const args = block.arguments ?? block.input
+        const argText = typeof args === 'string' ? args : JSON.stringify(args ?? '')
+        pieces.push(`[tool call: ${block.name ?? 'tool'}${argText && argText !== '{}' ? `(${argText})` : ''}]`)
+      } else if (block?.type === 'tool-result' || block?.type === 'tool_result') {
+        const id = block.toolCallId ?? block.tool_use_id
+        const body = textOf(block.content ?? []).trim()
+        pieces.push(`[tool result${id ? ` (${id})` : ''}]${body === '' ? '' : `: ${body}`}`)
+      }
+    }
+    push(role, pieces.join('\n'), message?.source)
+  }
+  return out
+}
+// Fits a side chat into the route's context window. A request that already fits
+// keeps its exact messages and output budget (prompt-cache prefix). A longer one
+// keeps the newest complete turns, drops tool schemas (converting tool history to
+// text), and lowers output only when the window cannot hold the configured one.
+export function fitAsideContext(messages, { window, reserve, inputCeiling, maxTokens, extra = [], prompt = '', tools = [], toolHistory } = {}) {
+  const all = [...(messages ?? []), ...(extra ?? [])]
+  if (!Number.isInteger(window) || window <= 0) return { messages: all, maxTokens, dropTools: false }
+  const configured = Number.isInteger(maxTokens) && maxTokens > 0 ? maxTokens : undefined
+  const reserveCap = Number.isInteger(reserve) && reserve > 0 ? reserve : undefined
+  const ceiling = Number.isInteger(inputCeiling) && inputCeiling > 0 ? inputCeiling : undefined
+  const promptTokens = estimateTokens(prompt) + 8
+  const schemaTokens = (tools?.length ?? 0) > 0 ? estimateTokens(JSON.stringify(tools)) : 0
+  const budgetFor = (held, inputFloor) => {
+    let usable = window - held
+    if (inputFloor && usable < Math.floor(window * 0.5)) usable = Math.floor(window * 0.5)
+    if (ceiling !== undefined) usable = Math.min(usable, ceiling)
+    return Math.max(0, Math.floor(usable * ASIDE_INPUT_SHARE))
+  }
+  const held = configured ?? reserveCap ?? Math.min(32_768, Math.floor(window * 0.1))
+  if (asideTokensOf(all) + promptTokens + schemaTokens <= budgetFor(held, false)) {
+    return { messages: all, maxTokens: configured, dropTools: false }
+  }
+  // Trimming: when the configured output would squeeze input below half the
+  // window, reserve that half for the conversation and fit output to what is left.
+  const available = Math.max(0, budgetFor(held, true) - promptTokens)
+  let headEnd = 0
+  while (headEnd < all.length && (all[headEnd]?.role === 'system' || all[headEnd]?.role === 'developer')) headEnd += 1
+  const fixed = all.slice(0, headEnd)
+  const body = all.slice(headEnd)
+  let fixedTokens = asideTokensOf(fixed)
+  if (fixedTokens > available) {
+    const share = Math.max(1, Math.floor(available / Math.max(1, fixed.length)))
+    fixed.splice(0, fixed.length, ...fixed.map(message => clipAsideMessage(message, share)).filter(Boolean))
+    fixedTokens = asideTokensOf(fixed)
+  }
+  const bodyBudget = Math.max(0, available - fixedTokens - 64)
+  const groups = []
+  for (const message of body) {
+    if (message?.role === 'user' || groups.length === 0) groups.push([message])
+    else groups.at(-1).push(message)
+  }
+  let start = groups.length
+  let used = 0
+  for (let index = groups.length - 1; index >= 0; index -= 1) {
+    const tokens = asideTokensOf(groups[index])
+    if (used + tokens > bodyBudget) break
+    used += tokens
+    start = index
+  }
+  let kept = start < groups.length ? groups.slice(start).flat() : []
+  if (kept.length === 0 && body.length > 0 && bodyBudget > 0) {
+    // Even the newest turn is too large: keep its user message and newest
+    // text-only reply (clipped) so the side chat is not left without context.
+    const userIndex = body.findLastIndex(message => message?.role === 'user')
+    const user = userIndex === -1 ? undefined : body[userIndex]
+    const reply = userIndex === -1 ? undefined : body.slice(userIndex + 1)
+      .findLast(message => message?.role === 'assistant' && Array.isArray(message.content) && message.content.every(block => block?.type === 'text'))
+    const replyTokens = reply === undefined ? 0 : asideMessageTokens(reply)
+    const share = reply !== undefined && replyTokens <= Math.floor(bodyBudget * 0.4) ? replyTokens : 0
+    const userBudget = Math.max(1, bodyBudget - share)
+    const keptUser = user === undefined ? undefined : (asideMessageTokens(user) <= userBudget ? user : clipAsideMessage(user, userBudget))
+    if (keptUser !== undefined) {
+      kept.push(keptUser)
+      if (share > 0) {
+        const left = bodyBudget - asideTokensOf(kept)
+        const keptReply = replyTokens <= left ? reply : clipAsideMessage(reply, left)
+        if (keptReply !== undefined) kept.push(keptReply)
+      }
+    }
+  }
+  const dropped = body.length - kept.length
+  const note = dropped > 0 ? [{ role: 'user', content: [{ type: 'text', text: `[Earlier conversation omitted to fit the context window: ${dropped} message(s) not shown.]` }] }] : []
+  const dropTools = schemaTokens > 0 || toolHistory !== undefined
+  const fitted = [...fixed, ...note, ...kept]
+  const finalMessages = dropTools ? plainAsideMessages(fitted) : fitted
+  const inputTokens = asideTokensOf(finalMessages) + promptTokens
+  const basis = configured ?? reserveCap
+  let output = configured
+  if (basis !== undefined && inputTokens + basis > window) {
+    const room = Math.max(0, window - inputTokens)
+    const cap = Math.floor(room - Math.min(32_768, room / 4))
+    output = Math.max(Math.min(ASIDE_MIN_OUTPUT, basis), Math.min(basis, cap))
+  }
+  return { messages: finalMessages, maxTokens: output, dropTools }
+}
+
 // The same route as the conversation, including temperature, stop, and the output
 // budget: thinking shares it, so an aside must not set a small one of its own. The
 // messages array is tagged for usage. `extra` messages sit between the snapshot
@@ -242,16 +398,25 @@ export async function callAside(ctx, rt, snapshot, { extra = [], question, promp
       return { failed: error?.message ?? String(error) }
     }
   }
+  const promptText = promptFor(question, retry)
+  // DSH compacts a Bot session's derived history when the main chat takes a step;
+  // a side chat that arrives before that step still has to fit the route's window.
+  const resolved = route?.provider && route?.model && typeof rt?.contextRuntime?.resolveWindow === 'function'
+    ? await rt.contextRuntime.resolveWindow(snapshot.sessionId, { route }).catch(() => undefined)
+    : undefined
+  const fitted = resolved !== undefined && resolved.source !== 'default'
+    ? fitAsideContext(snapshot.messages, { window: resolved.window, reserve: resolved.reserve, inputCeiling: resolved.inputCeiling, maxTokens: route?.maxTokens, extra, prompt: promptText, tools: snapshot.header?.tools ?? [], toolHistory: snapshot.toolHistory })
+    : { messages: [...(snapshot.messages ?? []), ...extra], maxTokens: route?.maxTokens, dropTools: false }
   const messages = rt.tagUsage([
-    ...snapshot.messages,
-    ...extra,
-    { role: 'user', content: [{ type: 'text', text: promptFor(question, retry) }] },
+    ...fitted.messages,
+    { role: 'user', content: [{ type: 'text', text: promptText }] },
   ], { sessionId: snapshot.sessionId, kind })
-  const tools = snapshot.header?.tools
+  const tools = fitted.dropTools ? undefined : snapshot.header?.tools
   const callOptions = {
     ...route,
+    ...(fitted.maxTokens !== undefined ? { maxTokens: fitted.maxTokens } : {}),
     messages,
-    toolHistory: snapshot.toolHistory,
+    ...(fitted.dropTools ? {} : { toolHistory: snapshot.toolHistory }),
     ...(tools ? { tools: [...tools] } : {}),
     sessionId: snapshot.sessionId,
     purpose: 'aside',

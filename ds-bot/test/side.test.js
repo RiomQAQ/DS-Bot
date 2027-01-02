@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createRuntime } from '../index.js'
 import { SIDE_MARKER } from '../src/host/side.js'
+import { estimateTokens, textOf } from '../src/host/text.js'
 import { fakeContext } from './fake-ctx.js'
 
 const user = text => ({ role: 'user', content: [{ type: 'text', text }] })
@@ -17,6 +18,26 @@ const toolCall = (id = 'c1') => [
   { type: 'finish', reason: { kind: 'tool-calls' } },
 ]
 const promptOf = request => request.messages.at(-1).content.find(block => block.type === 'text').text
+
+// The same CJK-aware price the host uses to fit a side chat into its route window.
+function requestTokensOf(options) {
+  let tokens = 0
+  for (const message of options.messages ?? []) {
+    const content = message?.content
+    if (typeof content === 'string') tokens += estimateTokens(content) + 8
+    else if (Array.isArray(content)) {
+      tokens += 8
+      for (const block of content) {
+        if (block?.type === 'text' || block?.type === 'reasoning') tokens += estimateTokens(String(block.text ?? '')) + 4
+        else if (block?.type === 'tool-call') tokens += estimateTokens(String(block.name ?? '') + String(block.arguments ?? '')) + 4
+        else tokens += estimateTokens(JSON.stringify(block) ?? '') + 4
+      }
+    }
+  }
+  if (options.tools !== undefined) tokens += estimateTokens(JSON.stringify(options.tools))
+  if (options.toolHistory !== undefined) tokens += estimateTokens(JSON.stringify(options.toolHistory))
+  return tokens
+}
 
 const team = (extra = {}) => ({
   version: 1,
@@ -112,7 +133,7 @@ function deferred() {
 // `gate` holds each model call open so a test can see the entry while it is
 // still answering. `scripts` are the chunk lists for successive calls; anything
 // further gets a short stop. `side` seeds chat files: { botId: [chats] }.
-async function setup({ state = team(), scripts = [], gate = false, messages, seq = 4, events, foreignLock = false, side = {} } = {}) {
+async function setup({ state = team(), scripts = [], gate = false, messages, seq = 4, events, foreignLock = false, side = {}, modelInfo, window: contextWindow, maxTokens = 8000 } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'dsb-side-'))
   writeFileSync(join(home, 'state.json'), JSON.stringify(state))
   for (const [botId, chats] of Object.entries(side)) {
@@ -120,8 +141,10 @@ async function setup({ state = team(), scripts = [], gate = false, messages, seq
     writeFileSync(join(home, 'side', `${botId}.json`), JSON.stringify(chats))
   }
   if (foreignLock) writeFileSync(join(home, 'state.lock'), JSON.stringify({ pid: process.ppid, host: hostname(), token: 'other' }))
+  const config = { provider: 'deepseek', model: 'aside-model', reasoningEffort: 'high', temperature: 0.2, stop: ['END'] }
+  if (maxTokens !== null) config.maxTokens = maxTokens
   const header = {
-    config: { provider: 'deepseek', model: 'aside-model', reasoningEffort: 'high', maxTokens: 8000, temperature: 0.2, stop: ['END'] },
+    config,
     tools: [{ name: 'read' }, { name: 'pwsh' }],
   }
   const toolHistory = [{ name: 'read' }]
@@ -137,9 +160,26 @@ async function setup({ state = team(), scripts = [], gate = false, messages, seq
   ctx.llm = {
     listProviders: () => [],
     listModels: async () => [],
-    resolveModelInfo: async () => ({ reasoning: { efforts: [] } }),
+    resolveModelInfo: async () => modelInfo ?? ({ reasoning: { efforts: [] } }),
     async* stream(options) {
       requests.push(options)
+      if (contextWindow !== undefined) {
+        const input = requestTokensOf(options)
+        const completion = options.maxTokens ?? modelInfo?.defaultMaxTokens ?? 0
+        if (input + completion > contextWindow) {
+          yield {
+            type: 'finish',
+            reason: {
+              kind: 'error',
+              failure: {
+                code: 'CONTEXT_WINDOW_EXCEEDED',
+                message: `context window exceeded: ${input} + ${completion} > ${contextWindow}`,
+              },
+            },
+          }
+          return
+        }
+      }
       if (gate) {
         const hold = deferred()
         gates.push(hold)
@@ -472,6 +512,142 @@ test('closing a chat deletes it and rewrites the file', async (t) => {
   assert.equal(file[0].id, other.value.chatId)
   const again = await env.call('side-close', { chatId: 'gone' })
   assert.deepEqual(again, { ok: true, value: {} })
+})
+
+test('a long chat side question fits a declared context window and keeps the newest turns', async (t) => {
+  const big = '长'.repeat(12_000)
+  const messages = [{ role: 'system', content: [{ type: 'text', text: 'You are a helpful assistant.' }] }]
+  for (let i = 0; i < 40; i += 1) {
+    messages.push(user(`turn ${i} ${big}`))
+    messages.push(assistant({ type: 'text', text: `reply ${i} ${big}` }))
+  }
+  messages[messages.length - 2].content[0].text = `LATEST-QUESTION ${big}`
+  messages[messages.length - 1].content[0].text = `LATEST-REPLY ${big}`
+  const modelInfo = { reasoning: { efforts: [] }, context: { contextWindow: 1_048_576 }, defaultMaxTokens: 256_400 }
+  const env = await setup({ messages, maxTokens: 256_400, modelInfo, window: 1_048_576 })
+  t.after(() => env.stop())
+  const before = JSON.stringify(env.session.events)
+  const asked = await env.call('side-ask', { sessionId: 's-now', text: '?' })
+  assert.equal(asked.ok, true, asked.error?.message)
+  const entry = chatOf(env.rt, asked.value.chatId).entries[0]
+  await env.rt.sideJoin(entry.id)
+  assert.equal(entry.status, 'done', entry.error)
+  assert.equal(entry.answer, 'Because of the snapshot.')
+  const request = env.requests[0]
+  assert.equal(request.maxTokens, 256_400)
+  assert.ok(requestTokensOf(request) + request.maxTokens <= 1_048_576)
+  const kept = request.messages.map(message => textOf(message.content)).join('\n')
+  assert.ok(kept.includes('LATEST-REPLY') && kept.includes('LATEST-QUESTION'))
+  assert.ok(request.messages.some(message => textOf(message.content).includes('Earlier conversation omitted')))
+  assert.equal(request.tools, undefined)
+  assert.equal(request.toolHistory, undefined)
+  assert.equal(env.session.writes, 0)
+  assert.equal(JSON.stringify(env.session.events), before)
+})
+
+test('a short chat with a declared window keeps the exact snapshot and output budget', async (t) => {
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'You are a helpful assistant.' }] },
+    user('Look at the file'),
+    assistant({ type: 'text', text: 'Reading it.' }),
+  ]
+  const modelInfo = { reasoning: { efforts: [] }, context: { contextWindow: 1_048_576 }, defaultMaxTokens: 256_400 }
+  const env = await setup({ messages, modelInfo, window: 1_048_576 })
+  t.after(() => env.stop())
+  const asked = await env.call('side-ask', { sessionId: 's-now', text: 'what changed?' })
+  const entry = chatOf(env.rt, asked.value.chatId).entries[0]
+  await env.rt.sideJoin(entry.id)
+  assert.equal(entry.status, 'done', entry.error)
+  const request = env.requests[0]
+  assert.equal(request.maxTokens, env.header.config.maxTokens)
+  assert.deepEqual(request.messages.slice(0, -1).map(message => message.content[0].text), [
+    'You are a helpful assistant.', 'Look at the file', 'Reading it.',
+  ])
+  assert.deepEqual(request.tools.map(tool => tool.name), ['read', 'pwsh'])
+  assert.equal(request.toolHistory, env.toolHistory)
+})
+
+test('a side chat lowers an over-window output budget without clearing the conversation', async (t) => {
+  const big = '长'.repeat(2_000)
+  const messages = [{ role: 'system', content: [{ type: 'text', text: 'SYSTEM-PROMPT' }] }]
+  for (let i = 0; i < 6; i += 1) {
+    messages.push(user(`turn ${i} ${big}`))
+    messages.push(assistant({ type: 'text', text: `reply ${i} ${big}` }))
+  }
+  messages[messages.length - 2].content[0].text = `LATEST-QUESTION ${big}`
+  messages[messages.length - 1].content[0].text = `LATEST-REPLY ${big}`
+  const modelInfo = { reasoning: { efforts: [] }, context: { contextWindow: 10_000 }, defaultMaxTokens: 12_000 }
+  const env = await setup({ messages, maxTokens: 12_000, modelInfo, window: 10_000 })
+  t.after(() => env.stop())
+  const asked = await env.call('side-ask', { sessionId: 's-now', text: 'status?' })
+  const entry = chatOf(env.rt, asked.value.chatId).entries[0]
+  await env.rt.sideJoin(entry.id)
+  assert.equal(entry.status, 'done', entry.error)
+  const request = env.requests[0]
+  assert.ok(request.maxTokens >= 1_024 && request.maxTokens < 12_000)
+  assert.ok(requestTokensOf(request) + request.maxTokens <= 10_000)
+  const kept = request.messages.map(message => textOf(message.content)).join('\n')
+  assert.ok(kept.includes('SYSTEM-PROMPT'), 'system prompt must survive trimming')
+  assert.ok(kept.includes('LATEST-QUESTION') && kept.includes('LATEST-REPLY'), 'newest conversation must survive trimming')
+})
+
+test('a trimmed side chat converts tool blocks to plain text when tool schemas are dropped', async (t) => {
+  const big = '长'.repeat(12_000)
+  const messages = [{ role: 'system', content: [{ type: 'text', text: 'You are a helpful assistant.' }] }]
+  for (let i = 0; i < 40; i += 1) {
+    messages.push(user(`turn ${i} ${big}`))
+    messages.push(assistant({ type: 'text', text: `reply ${i} ${big}` }))
+  }
+  messages.push(user('inspect the file'))
+  messages.push(assistant(call('c1'), { type: 'text', text: 'Checking the file.' }))
+  messages.push(result('c1', 'TOOL-BODY-CONTENT'))
+  messages.push(assistant({ type: 'text', text: 'LATEST-TOOL-REPLY' }))
+  const modelInfo = { reasoning: { efforts: [] }, context: { contextWindow: 1_048_576 }, defaultMaxTokens: 256_400 }
+  const env = await setup({ messages, maxTokens: 256_400, modelInfo, window: 1_048_576 })
+  t.after(() => env.stop())
+  const asked = await env.call('side-ask', { sessionId: 's-now', text: 'what happened?' })
+  const entry = chatOf(env.rt, asked.value.chatId).entries[0]
+  await env.rt.sideJoin(entry.id)
+  assert.equal(entry.status, 'done', entry.error)
+  const request = env.requests[0]
+  assert.equal(request.tools, undefined)
+  assert.equal(request.toolHistory, undefined)
+  assert.equal(request.messages.some(message => message.role === 'tool'), false)
+  const toolTypes = new Set(['tool-call', 'tool_use', 'tool-result', 'tool_result'])
+  for (const message of request.messages) {
+    for (const block of Array.isArray(message.content) ? message.content : []) {
+      assert.equal(toolTypes.has(block?.type), false, `raw ${block?.type} block survived`)
+    }
+  }
+  const kept = request.messages.map(message => textOf(message.content)).join('\n')
+  assert.ok(kept.includes('LATEST-TOOL-REPLY'))
+  assert.ok(kept.includes('[tool call: read'))
+  assert.ok(kept.includes('[tool result (c1)]') && kept.includes('TOOL-BODY-CONTENT'))
+  assert.ok(requestTokensOf(request) + request.maxTokens <= 1_048_576)
+  assert.equal(env.session.writes, 0)
+})
+
+test('a side chat without a configured output cap keeps the model default instead of inflating it', async (t) => {
+  const big = '长'.repeat(12_000)
+  const messages = []
+  for (let i = 0; i < 60; i += 1) {
+    messages.push(user(`turn ${i} ${big}`))
+    messages.push(assistant({ type: 'text', text: `reply ${i} ${big}` }))
+  }
+  messages[messages.length - 2].content[0].text = `LATEST-QUESTION ${big}`
+  messages[messages.length - 1].content[0].text = `LATEST-REPLY ${big}`
+  const modelInfo = { reasoning: { efforts: [] }, context: { contextWindow: 1_048_576 }, defaultMaxTokens: 8_192 }
+  const env = await setup({ messages, maxTokens: null, modelInfo, window: 1_048_576 })
+  t.after(() => env.stop())
+  const asked = await env.call('side-ask', { sessionId: 's-now', text: 'status?' })
+  const entry = chatOf(env.rt, asked.value.chatId).entries[0]
+  await env.rt.sideJoin(entry.id)
+  assert.equal(entry.status, 'done', entry.error)
+  const request = env.requests[0]
+  assert.ok(request.maxTokens === undefined || request.maxTokens <= 8_192, `maxTokens inflated to ${request.maxTokens}`)
+  assert.ok(requestTokensOf(request) + (request.maxTokens ?? 8_192) <= 1_048_576)
+  const kept = request.messages.map(message => textOf(message.content)).join('\n')
+  assert.ok(kept.includes('LATEST-QUESTION') && kept.includes('LATEST-REPLY'))
 })
 
 test('a restart marks an entry that was still answering as failed', async (t) => {
