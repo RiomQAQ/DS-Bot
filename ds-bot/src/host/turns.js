@@ -4673,6 +4673,7 @@ export function install(rt) {
     entry.localProgress = undefined
     entry.step = undefined
     entry.info = undefined
+    entry.continuingWorkId = undefined
     entry.dispatchedWorkId = entry.pendingDispatchedWorkId
     entry.pendingDispatchedWorkId = undefined
     entry.dispatchedAdopted = entry.pendingDispatchedAdopted
@@ -4699,7 +4700,7 @@ export function install(rt) {
     entry.lastSwitched = false
     entry.askedBackWork = undefined
     entry.lastAskedBackWork = undefined
-    entry.claimed = []
+    entry.claimed = (entry.claimed ?? []).filter(item => preHandoffRoomClaims.has(item))
     entry.claimedUser = []
     entry.replayingLostTurn = false
     entry.joined = []
@@ -4799,17 +4800,19 @@ export function install(rt) {
     }
     if (source?.kind === SOURCE_KIND && Array.isArray(entry.claimed) && entry.claimed.length > 0) {
       const keepRoomClaims = source?.role === 'handoff' || source?.handoff === true || source?.handoffNotice === true
+      const before = entry.claimed
       if (typeof source.exchangeId === 'string' && source.exchangeId !== '') {
-        entry.claimed = entry.claimed.filter(item => item.exchangeId !== source.exchangeId || (keepRoomClaims && item.role === 'room'))
+        entry.claimed = before.filter(item => item.exchangeId !== source.exchangeId || (keepRoomClaims && item.role === 'room'))
         if (keepRoomClaims) {
           for (const item of entry.claimed) {
             if (item.exchangeId === source.exchangeId && item.role === 'room') preHandoffRoomClaims.add(item)
           }
         }
       } else {
-        const idx = entry.claimed.findIndex(item => (typeof item.exchangeId !== 'string' || item.exchangeId === '') && !(keepRoomClaims && item.role === 'room'))
-        if (idx !== -1) entry.claimed.splice(idx, 1)
+        const idx = before.findIndex(item => (typeof item.exchangeId !== 'string' || item.exchangeId === '') && !(keepRoomClaims && item.role === 'room'))
+        entry.claimed = idx === -1 ? before : before.filter((_, i) => i !== idx)
       }
+      for (const item of before) if (!entry.claimed.includes(item)) preHandoffRoomClaims.delete(item)
     }
     if (source?.kind === SOURCE_KIND && source.role === 'answer' && source.work !== undefined && source.work === entry.askedBackWork) {
       entry.askedBackWork = undefined
@@ -4902,8 +4905,10 @@ export function install(rt) {
       // A standalone notice that continues the member's active room work is an
       // ordinary work reply, not a handoff notice: it settles the work and its files.
       // The same applies when a bare handoff opened the turn first.
+      const noticeWorkId = noticeWorkIdFor(id, source, event)
+      entry.continuingWorkId = noticeWorkId ?? entry.continuingWorkId
       const continuesWork = (entry.info === undefined || isBareHandoff(entry.info))
-        && noticeWorkIdFor(id, source, event) !== undefined
+        && noticeWorkId !== undefined
       entry.backgroundNotice = (!entry.answers || entry.backgroundNotice) && !continuesWork
       entry.opened = true
       entry.answers = true
@@ -5499,6 +5504,7 @@ export function install(rt) {
     }
     entry.turn = undefined
     entry.info = undefined
+    entry.continuingWorkId = undefined
     entry.dispatchedWorkId = undefined
     entry.dispatchedAdopted = undefined
     entry.texts = []
@@ -5522,7 +5528,9 @@ export function install(rt) {
     entry.lastSwitched = snap.switched
     entry.askedBackWork = undefined
     entry.lastAskedBackWork = snap.askedBackWork
-    entry.claimed = (entry.claimed ?? []).filter(item => preHandoffRoomClaims.has(item))
+    const keepPreHandoff = isNoticeOrHandoff(info) || event.data?.reason?.reason?.kind === 'disposed'
+    if (!keepPreHandoff) for (const item of entry.claimed ?? []) preHandoffRoomClaims.delete(item)
+    entry.claimed = keepPreHandoff ? (entry.claimed ?? []).filter(item => preHandoffRoomClaims.has(item)) : []
     entry.claimedUser = []
     entry.replayingLostTurn = false
     entry.joined = []

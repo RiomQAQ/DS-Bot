@@ -6957,7 +6957,8 @@ export function install(rt) {
       if (candidateSessions.size > 0 && !candidateSessions.has(sid)) continue
       if (entry?.roomDeliveries && [...entry.roomDeliveries].some(owns)) return true
       if (entry?.switched === true) continue
-      if (holds(entry) || owns(entry?.pending) || entry?.claimed?.some(owns) || holds(entry?.carry)) return true
+      if (holds(entry) || owns(entry?.pending) || entry?.claimed?.some(owns) || holds(entry?.carry)
+        || (workId !== undefined && entry?.turn !== undefined && entry.continuingWorkId === workId)) return true
     }
     const agents = ctx.get?.('agents')
     for (const sid of candidateSessions) {

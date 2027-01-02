@@ -1957,3 +1957,100 @@ test('R13: archived part keeps a claimed call while an in-flight room delivery s
     pending.resolve()
   }
 })
+
+// R14: P1 state-machine regressions (notice continuation visibility, pre-handoff claims).
+
+async function preHandoffClaim(t) {
+  const { host, rt, workId, waiter, exchangeId } = await waitingWriter(t, { acknowledge: false })
+  rt.live.get('gb').switched = true
+  const roomSource = { ...host.agentOf('gb').calls.at(-1).source }
+  const agent2 = host.agentOf('gb-2')
+  host.emit('gb-2', 'turn/start', { turn: 1 })
+  for (const listener of host.ctx.listeners.get('agent/inbox/claimed') ?? []) {
+    listener({ agent: agent2, message: { id: 'm-pre-room', source: roomSource }, turn: 1 })
+  }
+  assert.equal(rt.live.get('gb-2')?.claimed?.includes(roomSource), true, 'pre-step room claim must be recorded')
+  const bare = handoffFor(exchangeId)
+  host.emit('gb-2', 'user/message', { content: [{ type: 'text', text: '[Handoff]' }], source: bare })
+  host.emit('gb-2', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  assert.equal(rt.live.get('gb-2')?.claimed?.includes(roomSource), true, 'handoff turn must retain pre-handoff room claim')
+  assert.equal(rt.coordDb.getWork(workId).status, 'running')
+  return { host, rt, workId, waiter, exchangeId, roomSource, bare, agent2 }
+}
+
+for (const kind of ['subagent-settled', 'tool-jobs']) {
+  for (const handoffFirst of [true, false]) {
+    test('R14 P1-1: mid-turn orphan flush keeps work continued by ' + kind + ' notice ' + (handoffFirst ? 'after' : 'before') + ' a bare handoff', async t => {
+      const { host, callMessage, work } = await openLongDelegation(t)
+      const { rt } = host
+      if (kind === 'subagent-settled') {
+        host.emitScoped('gb', 'subagent/start', { id: 'sub1', runId: 'r1', provider: 'spawn', local: true })
+        host.finish('gb', 'Waiting for the subagent')
+        await settle(() => rt.roomOf('r1').log.some(line => line.text?.includes('Waiting for the subagent')), 3000, 'turn 1 progress')
+        host.emitScoped('gb', 'subagent/end', { id: 'sub1', runId: 'r1', provider: 'spawn', local: true, stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: 'reviewed' }] })
+      } else {
+        host.emit('gb', 'job/registered', { owner: 'gb', jobId: 'j1', toolCall: { callId: 'k1' } })
+        host.finish('gb', undefined, { kind: 'aborted', reason: { kind: 'user' } })
+        await new Promise(resolve => setImmediate(resolve))
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      assert.equal(rt.coordDb.getWork(work.workId).status, 'running')
+      await switchWriterPart(host)
+      rt.live.get('gb').switched = true
+      const bare = handoffFor(callMessage.source.exchangeId)
+      const notice = kind === 'subagent-settled'
+        ? { kind, form: 'notice', summary: 'Background subagent sub1 finished.', senderSessionId: 'sub1' }
+        : { kind, form: 'notice', jobId: 'j1' }
+      rt.liveOf('gb-2').continuingWorkId = 'stale-work'
+      host.beginWithSource('gb-2', handoffFirst ? bare : notice)
+      assert.equal(rt.live.get('gb-2')?.continuingWorkId, handoffFirst ? undefined : work.workId, 'a new turn must clear any stale continuation work id')
+      host.emit('gb-2', 'user/message', { source: handoffFirst ? notice : bare, content: [] })
+      assert.equal(rt.live.get('gb-2')?.continuingWorkId, work.workId, 'running notice continuation must record its work id')
+      await rt.flushOrphanedHandoffExchanges('r1', 'b')
+      assert.equal(rt.coordDb.getWork(work.workId).status, 'running', 'mid-turn orphan flush must not kill continued work')
+      host.finish('gb-2', 'Continued work answer')
+      await settle(() => rt.coordDb.getWork(work.workId).status !== 'running', 3000, 'continued work settles after reply')
+      assert.equal(rt.coordDb.getWork(work.workId).status, 'done')
+    })
+  }
+}
+
+test('R14 P1-2: Turn 2 handleTurnStart preserves pre-handoff room claims', async t => {
+  const { host, rt, roomSource } = await preHandoffClaim(t)
+  host.emit('gb-2', 'turn/start', { turn: 2 })
+  assert.equal(rt.live.get('gb-2')?.claimed?.includes(roomSource), true, 'Turn 2 must retain the pre-handoff room claim until admitted or settled')
+})
+
+test('R14 P1-3: non-handoff Turn 2 settles and clears pre-handoff room claims', async t => {
+  const { host, rt, workId, waiter, roomSource } = await preHandoffClaim(t)
+  const resolved = t.mock.method(waiter, 'resolve')
+  const failed = t.mock.method(waiter, 'fail')
+  host.emit('gb-2', 'turn/start', { turn: 2 })
+  assert.equal(rt.live.get('gb-2')?.claimed?.includes(roomSource), true, 'Turn 2 keeps the pre-handoff claim before it ends')
+  rt.liveOf('gb-2').continuingWorkId = workId
+  host.emit('gb-2', 'turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } })
+  for (let i = 0; i < 8; i += 1) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(rt.live.get('gb-2')?.continuingWorkId, undefined, 'turn end must clear the continuation work id')
+  assert.equal(rt.live.get('gb-2')?.claimed?.some(item => item === roomSource), false, 'non-handoff turn end must not retain the pre-handoff claim')
+  assert.ok(resolved.mock.callCount() + failed.mock.callCount() >= 1, 'pre-handoff claim must be settled exactly once when the non-handoff turn ends')
+  assert.equal(rt.coordDb.getWork(workId).status === 'done', false, 'work must not be reported as completed by an aborted non-handoff turn')
+})
+
+test('R14 P1-3: matching user/message admission removes and clears the pre-handoff room claim', async t => {
+  const { host, rt, workId, roomSource } = await preHandoffClaim(t)
+  host.emit('gb-2', 'turn/start', { turn: 2 })
+  assert.equal(rt.live.get('gb-2')?.claimed?.includes(roomSource), true)
+  host.emit('gb-2', 'user/message', { content: [{ type: 'text', text: 'forwarded room call' }], source: roomSource })
+  assert.equal(rt.live.get('gb-2')?.claimed?.includes(roomSource), false, 'matching admission must remove the pre-handoff claim')
+  host.emit('gb-2', 'assistant/message', { message: { content: [{ type: 'text', text: 'REAL_ADMITTED_ANSWER' }] } })
+  host.emit('gb-2', 'turn/end', { turn: 2, reason: { kind: 'completed' } })
+  await settle(() => rt.coordDb.getWork(workId).status !== 'running', 3000, 'admitted answer settles work')
+  assert.equal(rt.coordDb.getWork(workId).status, 'done')
+  const agent3 = host.agentOf('gb-2')
+  for (const listener of host.ctx.listeners.get('agent/inbox/claimed') ?? []) {
+    listener({ agent: agent3, message: { id: 'm-stale-room', source: roomSource }, turn: 3 })
+  }
+  assert.equal(rt.liveOf('gb-2').claimed?.includes(roomSource), true, 'stale re-claim is recorded before turn start')
+  host.emit('gb-2', 'turn/start', { turn: 3 })
+  assert.equal(rt.live.get('gb-2')?.claimed?.includes(roomSource), false, 'an admitted claim must not stay marked pre-handoff for later turns')
+})
